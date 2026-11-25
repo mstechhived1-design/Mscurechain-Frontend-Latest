@@ -2,7 +2,9 @@
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter, useParams } from 'next/navigation';
-import { Search, Printer, FileText, User, ArrowLeft, RefreshCw, AlertCircle, ChevronLeft, ChevronRight, Activity } from 'lucide-react';
+import { Search, Printer, FileText, User, ArrowLeft, RefreshCw, AlertCircle, ChevronLeft, ChevronRight, Activity, Layers } from 'lucide-react';
+import { generateSplitBillsHTML, getSplitBillSections, generatePaymentModeSplitBillsHTML, getPaymentModeSplitSections, SplitBillCategory, SplitBillSection, PaymentModeSplitSection } from '@/lib/utils/print-transaction-report';
+import SplitBillToolbar, { SplitDimension } from '@/components/frontdesk/SplitBillToolbar';
 import { helpdeskService } from '@/lib/integrations/services/helpdesk.service';
 import { hospitalAdminService } from '@/lib/integrations/services/hospitalAdmin.service';
 import { useHelpdeskPatients } from "@/lib/integrations";
@@ -102,6 +104,12 @@ export default function FinalBillPage() {
     const [loadingReport, setLoadingReport] = useState(false);
     const [previewHtml, setPreviewHtml] = useState<string | null>(null);
     const [previewTitle, setPreviewTitle] = useState<string>("Final Bill Preview");
+    const [isSplitPreview, setIsSplitPreview] = useState(false);
+    const [splitDimension, setSplitDimension] = useState<SplitDimension>('category');
+    const [splitCategory, setSplitCategory] = useState<SplitBillCategory>('all');
+    const [splitSections, setSplitSections] = useState<SplitBillSection[]>([]);
+    const [selectedModeKey, setSelectedModeKey] = useState<string>('all');
+    const [paymentModeSections, setPaymentModeSections] = useState<PaymentModeSplitSection[]>([]);
 
     // ── WhatsApp State ────────────────────────────────────────
     const waBillRef = useRef<HTMLDivElement>(null);
@@ -557,6 +565,7 @@ export default function FinalBillPage() {
             toast.error("No bill data to print.");
             return;
         }
+        setIsSplitPreview(false);
 
         const html = generateFullBillMarkup(false);
         const fullDoc = `
@@ -573,6 +582,74 @@ export default function FinalBillPage() {
         `;
         setPreviewTitle(`IP Interim Bill - ${selectedPatient?.name || 'Patient'}`);
         setPreviewHtml(fullDoc);
+    };
+
+    const handleSplitPrint = (
+        category: SplitBillCategory = 'all',
+        dim: SplitDimension = splitDimension,
+        modeKey: string = selectedModeKey
+    ) => {
+        if (!latestReport) {
+            toast.error("No bill data to split.");
+            return;
+        }
+        const h = hospital || { name: 'Hospital Name', address: 'Hospital Address', phone: 'Contact Info' };
+        const ptInfo = latestReport.patientInfo || {};
+        const mergedPatient = {
+            ...(selectedPatient || {}),
+            ...ptInfo,
+            mrn: ptInfo.mrn || selectedPatient?.profile?.mrn || selectedPatient?.mrn || '',
+            mobile: ptInfo.mobile || selectedPatient?.mobile || selectedPatient?.user?.mobile || '',
+        };
+        const admMerged = latestReport.admissionInfo || latestReport.admission || admission || {};
+        const rawData = latestReport.reportData || {};
+        const payments = (rawData.payments && rawData.payments.length > 0)
+            ? rawData.payments
+            : (latestReport.receipts || []);
+        const reportData = {
+            ...rawData,
+            payments,
+            isOPD: false,
+            doctorReference: latestReport.doctorReference || latestReport.referredBy || rawData.doctorReference || '',
+            referredBy: latestReport.referredBy || latestReport.doctorReference || rawData.referredBy || '',
+        };
+        const cfg = rawData.printConfig || {
+            consultations: true,
+            investigations: true,
+            wards: true,
+            radiology: true,
+            services: true,
+            pharmacy: true,
+            receipts: true,
+        };
+        const totals = latestReport.totals || { grandTotal: 0, discount: 0, totalPaid: 0, balance: 0 };
+        const isFinal = /discharged/i.test(admMerged?.status || '');
+
+        const sections = getSplitBillSections(reportData, totals, cfg, { isFinalBill: isFinal, isOPD: false });
+        const modeSecs = getPaymentModeSplitSections(payments);
+        if (sections.length === 0 && modeSecs.length === 0) {
+            toast.error("No categorized charges or payments found to split.");
+            return;
+        }
+        setSplitSections(sections);
+        setPaymentModeSections(modeSecs);
+        setSplitDimension(dim);
+        setSplitCategory(category);
+        setSelectedModeKey(modeKey);
+        setIsSplitPreview(true);
+        const html = dim === 'paymentMode'
+            ? generatePaymentModeSplitBillsHTML(h, mergedPatient, admMerged, reportData, totals, cfg, {
+                isFinalBill: isFinal,
+                isOPD: false,
+                selectedModeKey: modeKey,
+            })
+            : generateSplitBillsHTML(h, mergedPatient, admMerged, reportData, totals, cfg, {
+                isFinalBill: isFinal,
+                isOPD: false,
+                splitCategory: category,
+            });
+        setPreviewTitle(`${dim === 'paymentMode' ? 'Payment Mode Split Bills' : 'Insurance Split Bills'} - ${selectedPatient?.name || 'Patient'}`);
+        setPreviewHtml(html);
     };
 
     return (
@@ -629,10 +706,18 @@ export default function FinalBillPage() {
                                 </button>
                                 <button
                                     onClick={handlePrint}
-                                    className="px-8 py-3 rounded-xl bg-indigo-600 text-white font-black text-sm flex items-center gap-2 hover:bg-indigo-700 shadow-lg shadow-indigo-500/20 transition-all"
+                                    className="px-8 py-3 rounded-xl bg-indigo-600 text-white font-black text-sm flex items-center justify-center gap-2 hover:bg-indigo-700 shadow-lg shadow-indigo-500/20 transition-all cursor-pointer"
                                 >
                                     <Printer size={18} />
                                     Print IP Interim Bill - Detailed
+                                </button>
+                                <button
+                                    onClick={() => handleSplitPrint('all', 'category', 'all')}
+                                    className="px-6 py-3 rounded-xl bg-teal-600 text-white font-black text-sm flex items-center justify-center gap-2 hover:bg-teal-700 shadow-lg shadow-teal-500/20 transition-all cursor-pointer"
+                                    title="Split Bill by Department or Payment Mode (Cash / UPI / Card)"
+                                >
+                                    <Layers size={18} />
+                                    Split Bills (Insurance)
                                 </button>
                                 {/* WhatsApp Button for Final Bill */}
                                 <WhatsAppSendButton
@@ -836,10 +921,23 @@ export default function FinalBillPage() {
             {/* Print & Document Live Preview Modal */}
             <PrintReceiptPreviewModal
                 isOpen={Boolean(previewHtml)}
-                onClose={() => setPreviewHtml(null)}
+                onClose={() => { setPreviewHtml(null); setIsSplitPreview(false); }}
                 htmlContent={previewHtml}
                 title={previewTitle}
-                subtitle="A4 Standard Layout • Live Document Preview"
+                subtitle={isSplitPreview ? (splitDimension === 'paymentMode' ? 'Separate Bills by Payment Mode (Cash / UPI / Card) • Insurance & Audit Format' : 'Separate Department Bills • Insurance TPA Format') : 'A4 Standard Layout • Live Document Preview'}
+                buttonText={isSplitPreview ? ((splitDimension === 'category' ? splitCategory === 'all' : selectedModeKey === 'all') ? 'Print All Split Bills' : 'Print Selected Split Bill') : undefined}
+                toolbar={isSplitPreview ? (
+                    <SplitBillToolbar
+                        dimension={splitDimension}
+                        onChangeDimension={(dim) => handleSplitPrint('all', dim, 'all')}
+                        sections={splitSections}
+                        selectedCategory={splitCategory}
+                        onSelectCategory={(cat) => handleSplitPrint(cat, 'category', selectedModeKey)}
+                        paymentModeSections={paymentModeSections}
+                        selectedModeKey={selectedModeKey}
+                        onSelectModeKey={(mk) => handleSplitPrint(splitCategory, 'paymentMode', mk)}
+                    />
+                ) : undefined}
             />
         </div>
     );

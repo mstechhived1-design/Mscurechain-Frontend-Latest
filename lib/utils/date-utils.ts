@@ -275,3 +275,98 @@ export const getDateRangeForPreset = (preset: string): { start: string; end: str
             return { start: '', end: '' };
     }
 };
+
+const SHORT_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const isDateOnlyStr = (val: unknown): boolean => {
+    if (typeof val !== 'string') return false;
+    const trimmed = val.trim();
+    if (!trimmed || /\d{1,2}:\d{2}/.test(trimmed)) return false;
+    return (
+        /^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(trimmed) ||
+        /^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(trimmed) ||
+        /^\d{1,2}[\s-]+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s,-]+\d{2,4}$/i.test(trimmed)
+    );
+};
+
+const isMidnightDate = (d: Date): boolean => {
+    if (isNaN(d.getTime())) return false;
+    if (d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0) return true;
+    return d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0;
+};
+
+/**
+ * Resolves the real timestamp string/Date for payments & report items, recovering
+ * the actual hours/minutes from `createdAtVal` when `dateVal` is date-only or midnight.
+ */
+export const resolveReportTimestamp = (dateVal: any, createdAtVal?: any, fallbackVal?: any): string => {
+    const candidateFallback = createdAtVal || fallbackVal;
+    const fbDate = candidateFallback ? new Date(candidateFallback) : null;
+    const hasRealFbTime = Boolean(fbDate && !isNaN(fbDate.getTime()) && !isDateOnlyStr(candidateFallback) && !isMidnightDate(fbDate));
+
+    if (!dateVal) {
+        return candidateFallback ? String(candidateFallback) : new Date().toISOString();
+    }
+
+    const parsed = new Date(dateVal);
+    if (!isNaN(parsed.getTime())) {
+        const lacksTime = isDateOnlyStr(dateVal) || isMidnightDate(parsed);
+        if (lacksTime && hasRealFbTime && fbDate) {
+            const sameLocal =
+                parsed.getFullYear() === fbDate.getFullYear() &&
+                parsed.getMonth() === fbDate.getMonth() &&
+                parsed.getDate() === fbDate.getDate();
+            const sameUtc =
+                parsed.getUTCFullYear() === fbDate.getUTCFullYear() &&
+                parsed.getUTCMonth() === fbDate.getUTCMonth() &&
+                parsed.getUTCDate() === fbDate.getUTCDate();
+            if (sameLocal || sameUtc) {
+                return fbDate.toISOString();
+            }
+        }
+    } else if (hasRealFbTime && fbDate) {
+        return fbDate.toISOString();
+    }
+
+    return typeof dateVal === 'string' ? dateVal : new Date(dateVal).toISOString();
+};
+
+/**
+ * Formats a date/time value as `DD-MMM-YYYY (hh:mm AM/PM)` when a real time
+ * is present, or `DD-MMM-YYYY` when only a date was recorded (never fabricating 12:00 AM).
+ */
+export const formatReportDateTime = (d: any, fallbackTimestamp?: any): string => {
+    if (!d && !fallbackTimestamp) return '-';
+
+    const source = resolveReportTimestamp(d, fallbackTimestamp);
+    if (typeof source === 'string') {
+        const trimmed = source.trim();
+        if (/\([0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\s*(?:AM|PM|am|pm)?\)/i.test(trimmed)) {
+            return trimmed;
+        }
+        const match = trimmed.match(/^(.*?)\s+([0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\s*(?:AM|PM|am|pm)?)$/i);
+        if (match) {
+            return `${match[1]} (${match[2]})`;
+        }
+    }
+
+    try {
+        const date = new Date(source);
+        if (isNaN(date.getTime())) return typeof source === 'string' ? source : '-';
+        const datePart = `${String(date.getDate()).padStart(2, '0')}-${SHORT_MONTH_NAMES[date.getMonth()]}-${date.getFullYear()}`;
+        if (isDateOnlyStr(source)) {
+            return datePart;
+        }
+        let hours = date.getHours();
+        const minutes = String(date.getMinutes()).padStart(2, '0');
+        if (hours === 0 && date.getMinutes() === 0 && date.getSeconds() === 0 && date.getMilliseconds() === 0) {
+            return datePart;
+        }
+        const ampm = hours >= 12 ? 'PM' : 'AM';
+        hours = hours % 12 || 12;
+        return `${datePart} (${String(hours).padStart(2, '0')}:${minutes} ${ampm})`;
+    } catch {
+        return typeof source === 'string' ? source : '-';
+    }
+};
+

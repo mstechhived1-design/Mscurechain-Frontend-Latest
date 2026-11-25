@@ -1,19 +1,21 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { Plus, Trash2, FileText, Stethoscope, Bed, Pill, Wrench, FlaskConical, CreditCard, Printer, Calendar, Search, Activity, RefreshCw, UserCheck, Save, UserCog, ArrowRightLeft, Clock, Check, CheckCircle, Eye, X, SlidersHorizontal, ChevronDown } from 'lucide-react';
+import { Plus, Trash2, FileText, Stethoscope, Bed, Pill, Wrench, FlaskConical, CreditCard, Printer, Calendar, Search, Activity, RefreshCw, UserCheck, Save, UserCog, ArrowRightLeft, Clock, Check, CheckCircle, Eye, X, SlidersHorizontal, ChevronDown, Layers } from 'lucide-react';
 import { hospitalAdminService } from '@/lib/integrations/services/hospitalAdmin.service';
 import { helpdeskService } from '@/lib/integrations/services/helpdesk.service';
 import { ipdService } from '@/lib/integrations/services/ipd.service';
 import { renderToStaticMarkup } from 'react-dom/server';
 import MainHeader from '@/components/printers/MainHeader';
 import MainFooter from '@/components/printers/MainFooter';
-import { generateTransactionReportHTML } from '@/lib/utils/print-transaction-report';
+import { generateTransactionReportHTML, generateSplitBillsHTML, getSplitBillSections, generatePaymentModeSplitBillsHTML, getPaymentModeSplitSections, SplitBillCategory, SplitBillSection, PaymentModeSplitSection } from '@/lib/utils/print-transaction-report';
+import SplitBillToolbar, { SplitDimension } from '@/components/frontdesk/SplitBillToolbar';
 import { generateDischargeSummaryHTML, DischargeSummaryData } from '@/lib/utils/print-discharge-summary';
 import { printHtmlContent } from '@/lib/print-utils';
 import DischargeSummaryView from '@/components/frontdesk/DischargeSummaryView';
 import ReportFormatToggle, { ReportTemplateFormat } from '@/components/frontdesk/ReportFormatToggle';
 import { formatPatientNameWithPrefix, formatPatientDisplayName } from '@/lib/utils/name-utils';
+import { formatReportDateTime, resolveReportTimestamp } from '@/lib/utils/date-utils';
 import { useSearchParams, useParams, useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import PatientSearchDropdown from '@/components/shared/PatientSearchDropdown';
@@ -77,33 +79,7 @@ export const formatMinsToReadable = (totalMins: number): string => {
     return parts.length > 0 ? parts.join(' ') : '0HOURS';
 };
 
-export const formatDateTimeWithBrackets = (d: any): string => {
-    if (!d) return '-';
-    if (typeof d === 'string') {
-        const trimmed = d.trim();
-        if (/\([0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\s*(?:AM|PM|am|pm)?\)/i.test(trimmed)) {
-            return trimmed;
-        }
-        const match = trimmed.match(/^(.*?)\s+([0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\s*(?:AM|PM|am|pm)?)$/i);
-        if (match) {
-            return `${match[1]} (${match[2]})`;
-        }
-    }
-    try {
-        const date = new Date(d);
-        if (isNaN(date.getTime())) return typeof d === 'string' ? d : '-';
-        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-        let hours = date.getHours();
-        const minutes = String(date.getMinutes()).padStart(2, '0');
-        const ampm = hours >= 12 ? 'PM' : 'AM';
-        hours = hours % 12;
-        hours = hours ? hours : 12;
-        const strHours = String(hours).padStart(2, '0');
-        return `${String(date.getDate()).padStart(2, '0')}-${months[date.getMonth()]}-${date.getFullYear()} (${strHours}:${minutes} ${ampm})`;
-    } catch {
-        return typeof d === 'string' ? d : '-';
-    }
-};
+export const formatDateTimeWithBrackets = (d: any): string => formatReportDateTime(d);
 
 export const formatExpiryDisplay = (expiry?: string | Date): string => {
     if (!expiry) return '—';
@@ -487,7 +463,7 @@ export const normalizePayment = (p: any, idx: number = 0): Payment => {
     return {
         id: p?.id || p?._id || uid(),
         receiptNo: p?.receiptNo || p?.receiptNumber || p?.reference || `REC${String(idx + 1).padStart(5, '0')}`,
-        date: p?.date || p?.createdAt || p?.dateTime || new Date().toISOString(),
+        date: resolveReportTimestamp(p?.date, p?.createdAt, p?.dateTime),
         mode: p?.mode || p?.paymentMode || 'Cash',
         status: normStatus,
         amount: Math.round(Number(p?.amount || 0) * 100) / 100,
@@ -974,6 +950,12 @@ export default function TransactionReportsPage() {
 
     const [previewHtml, setPreviewHtml] = useState<string | null>(null);
     const [previewTitle, setPreviewTitle] = useState<string>('Document Print Preview');
+    const [isSplitPreview, setIsSplitPreview] = useState(false);
+    const [splitDimension, setSplitDimension] = useState<SplitDimension>('category');
+    const [splitCategory, setSplitCategory] = useState<SplitBillCategory>('all');
+    const [splitSections, setSplitSections] = useState<SplitBillSection[]>([]);
+    const [selectedModeKey, setSelectedModeKey] = useState<string>('all');
+    const [paymentModeSections, setPaymentModeSections] = useState<PaymentModeSplitSection[]>([]);
 
     const handleFormatChange = useCallback((newFormat: ReportTemplateFormat) => {
         setTemplateFormat(newFormat);
@@ -1987,12 +1969,7 @@ export default function TransactionReportsPage() {
     const rangeRawBalance = rangeGrand - (isDateFilterActive ? 0 : discount) - rangeActiveTotPaid;
     const rangeBalance = (rangeRawBalance < 0 && rangeRawBalance > -1) ? 0 : rangeRawBalance;
 
-    const handlePrint = () => {
-        if (dateValidationError) {
-            toast.error(dateValidationError);
-            return;
-        }
-
+    const buildPrintPayload = () => {
         const h = hospital || { name: 'Hospital Name', address: 'Hospital Address', phone: 'Contact Info' };
 
         const baseAdm = activeEncounterType === 'IPD' ? (admission || availableEncounters.ipd || {}) : (admission || {});
@@ -2047,6 +2024,7 @@ export default function TransactionReportsPage() {
             diags: printConfig.investigations ? activeDiags.filter(d => d.category !== 'radiology') : [],
             rads: printConfig.radiology ? activeDiags.filter(d => d.category === 'radiology') : [],
             payments: printConfig.receipts ? (isDateFilterActive ? rangePayments : payments) : [],
+            isOPD: patientType === 'OPD',
             doctorReference: docRef,
             referredBy: docRef,
             guardianName: gName,
@@ -2061,6 +2039,16 @@ export default function TransactionReportsPage() {
             : { grandTotal: grand, totalPaid: activeTotPaid, balance: balance, discount: discount };
 
         const isActuallyDischarged = /discharged/i.test(currentAdm?.status || '') && !/active|admitted/i.test(currentAdm?.status || '');
+        return { h, currentAdm, reportData, totals, isActuallyDischarged };
+    };
+
+    const handlePrint = () => {
+        if (dateValidationError) {
+            toast.error(dateValidationError);
+            return;
+        }
+        const { h, currentAdm, reportData, totals, isActuallyDischarged } = buildPrintPayload();
+        setIsSplitPreview(false);
         const html = templateFormat === 'discharge'
             ? generateDischargeSummaryHTML(h, patient || {}, currentAdm, reportData, dischargeData)
             : generateTransactionReportHTML(h, patient || {}, currentAdm, reportData, totals, printConfig, {
@@ -2069,6 +2057,52 @@ export default function TransactionReportsPage() {
             });
 
         setPreviewTitle(templateFormat === 'discharge' ? 'Discharge Summary - Print Preview' : 'Detailed Financial Statement - Print Preview');
+        setPreviewHtml(html);
+    };
+
+    const handleSplitPrint = (
+        category: SplitBillCategory = 'all',
+        dim: SplitDimension = splitDimension,
+        modeKey: string = selectedModeKey
+    ) => {
+        if (dateValidationError) {
+            toast.error(dateValidationError);
+            return;
+        }
+        if (!patientId) {
+            toast.error('Please select a patient first');
+            return;
+        }
+        const { h, currentAdm, reportData, totals, isActuallyDischarged } = buildPrintPayload();
+        const sections = getSplitBillSections(reportData, totals, printConfig, {
+            isFinalBill: isActuallyDischarged,
+            isOPD: patientType === 'OPD',
+        });
+        const modeSecs = getPaymentModeSplitSections(reportData.payments || []);
+        if (sections.length === 0 && modeSecs.length === 0) {
+            toast.error('No billable items or receipts available to split');
+            return;
+        }
+        setSplitSections(sections);
+        setPaymentModeSections(modeSecs);
+        setSplitDimension(dim);
+        setSplitCategory(category);
+        setSelectedModeKey(modeKey);
+        setIsSplitPreview(true);
+        const html = dim === 'paymentMode'
+            ? generatePaymentModeSplitBillsHTML(h, patient || {}, currentAdm, reportData, totals, printConfig, {
+                isHistory: Boolean(loadReportId),
+                isFinalBill: isActuallyDischarged,
+                isOPD: patientType === 'OPD',
+                selectedModeKey: modeKey,
+            })
+            : generateSplitBillsHTML(h, patient || {}, currentAdm, reportData, totals, printConfig, {
+                isHistory: Boolean(loadReportId),
+                isFinalBill: isActuallyDischarged,
+                isOPD: patientType === 'OPD',
+                splitCategory: category,
+            });
+        setPreviewTitle(dim === 'paymentMode' ? 'Payment Mode Split Bills (Cash / UPI / Card) - Print Preview' : 'Insurance Split Bills - Print Preview');
         setPreviewHtml(html);
     };
 
@@ -2761,6 +2795,14 @@ export default function TransactionReportsPage() {
                                     </button>
                                 </div>
 
+                                <button
+                                    onClick={() => { handleSplitPrint('all', 'category', 'all'); setIsMobileFiltersOpen(false); }}
+                                    className="w-full h-8 px-2 bg-teal-600 text-white hover:bg-teal-700 font-bold text-[9.5px] rounded-lg shadow-2xs transition-all flex items-center justify-center gap-1.5"
+                                >
+                                    <Layers className="w-3 h-3 shrink-0" />
+                                    <span>Split Bills (Insurance TPA)</span>
+                                </button>
+
                                 {isManualReport && (
                                     <button
                                         onClick={handleDeleteReport}
@@ -3014,6 +3056,14 @@ export default function TransactionReportsPage() {
                         >
                             <Printer className="w-3 h-3" />
                             <span>Print</span>
+                        </button>
+                        <button
+                            onClick={() => handleSplitPrint('all', 'category', 'all')}
+                            className="h-7 px-3 bg-teal-600 text-white hover:bg-teal-700 font-bold text-[9px] sm:text-xs rounded-lg shadow-2xs shadow-teal-600/20 transition-all flex items-center gap-1 shrink-0 cursor-pointer"
+                            title="Split Final Bill by Department or Payment Mode (Cash / UPI / Card)"
+                        >
+                            <Layers className="w-3 h-3" />
+                            <span>Split Bills</span>
                         </button>
                     </div>
                 </div>
@@ -3846,10 +3896,23 @@ export default function TransactionReportsPage() {
             {/* Print & Document Live Preview Modal */}
             <PrintReceiptPreviewModal
                 isOpen={Boolean(previewHtml)}
-                onClose={() => setPreviewHtml(null)}
+                onClose={() => { setPreviewHtml(null); setIsSplitPreview(false); }}
                 htmlContent={previewHtml}
                 title={previewTitle}
-                subtitle="A4 Standard Layout • Live Document Preview"
+                subtitle={isSplitPreview ? (splitDimension === 'paymentMode' ? 'Separate Bills by Payment Mode (Cash / UPI / Card) • Insurance & Audit Format' : 'Separate Department Bills • Insurance TPA Format') : 'A4 Standard Layout • Live Document Preview'}
+                buttonText={isSplitPreview ? ((splitDimension === 'category' ? splitCategory === 'all' : selectedModeKey === 'all') ? 'Print All Split Bills' : 'Print Selected Split Bill') : undefined}
+                toolbar={isSplitPreview ? (
+                    <SplitBillToolbar
+                        dimension={splitDimension}
+                        onChangeDimension={(dim) => handleSplitPrint('all', dim, 'all')}
+                        sections={splitSections}
+                        selectedCategory={splitCategory}
+                        onSelectCategory={(cat) => handleSplitPrint(cat, 'category', selectedModeKey)}
+                        paymentModeSections={paymentModeSections}
+                        selectedModeKey={selectedModeKey}
+                        onSelectModeKey={(mk) => handleSplitPrint(splitCategory, 'paymentMode', mk)}
+                    />
+                ) : undefined}
             />
 
         </div>

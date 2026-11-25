@@ -1,6 +1,7 @@
 import { format } from "date-fns";
 import { formatDoctorName, formatPatientNameWithPrefix } from '@/lib/utils/name-utils';
 import { computeAgeFromDob, printHtmlContent } from '@/lib/print-utils';
+import { formatReportDateTime } from '@/lib/utils/date-utils';
 
 function numberToWords(num: number): string {
     const a = [
@@ -25,26 +26,7 @@ function numberToWords(num: number): string {
     return str.trim();
 }
 
-const formatDateTime = (dateVal: any): string => {
-    if (!dateVal) return '-';
-    if (typeof dateVal === 'string') {
-        const trimmed = dateVal.trim();
-        if (/\([0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\s*(?:AM|PM|am|pm)?\)/i.test(trimmed)) {
-            return trimmed;
-        }
-        const match = trimmed.match(/^(.*?)\s+([0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?\s*(?:AM|PM|am|pm)?)$/i);
-        if (match) {
-            return `${match[1]} (${match[2]})`;
-        }
-    }
-    try {
-        const d = new Date(dateVal);
-        if (isNaN(d.getTime())) return typeof dateVal === 'string' ? dateVal : '-';
-        return `${format(d, 'dd-MMM-yyyy')} (${format(d, 'hh:mm a')})`;
-    } catch {
-        return typeof dateVal === 'string' ? dateVal : '-';
-    }
-};
+const formatDateTime = (dateVal: any, fallback?: any): string => formatReportDateTime(dateVal, fallback);
 
 export const generateIPDLedgerHTML = (summary: any, hospitalDetails?: any, options: { format?: 'summary' | 'detailed' } = { format: 'detailed' }): string => {
     const isSummary = options.format === 'summary';
@@ -657,7 +639,7 @@ export const generateIPDLedgerHTML = (summary: any, hospitalDetails?: any, optio
                             ${advanceItems.map((adv: any, i: number) => `
                                 <tr>
                                     <td>${i + 1}</td>
-                                    <td style="font-size: 8.5px; white-space: nowrap;">${formatDateTime(adv.date || adv.createdAt || adv.dateTime)}</td>
+                                    <td style="font-size: 8.5px; white-space: nowrap;">${formatDateTime(adv.date || adv.createdAt || adv.dateTime, adv.createdAt || adv.dateTime)}</td>
                                     <td>${adv.reference || 'REC' + Math.floor(Math.random() * 900000 + 100000)}</td>
                                     <td class="right">${Number(adv.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })} (${adv.mode})</td>
                                     <td>${(!adv.transactionType || adv.transactionType.toLowerCase() === 'advance') ? 'Paid' : adv.transactionType}</td>

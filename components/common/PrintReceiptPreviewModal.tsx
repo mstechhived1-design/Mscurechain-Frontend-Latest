@@ -11,6 +11,7 @@ interface PrintReceiptPreviewModalProps {
     title?: string;
     subtitle?: string;
     buttonText?: string;
+    toolbar?: React.ReactNode;
 }
 
 export default function PrintReceiptPreviewModal({
@@ -19,7 +20,8 @@ export default function PrintReceiptPreviewModal({
     htmlContent,
     title = 'Document Print Preview',
     subtitle = 'A4 Standard Layout • Live Document Preview',
-    buttonText
+    buttonText,
+    toolbar
 }: PrintReceiptPreviewModalProps) {
     const iframeRef = useRef<HTMLIFrameElement>(null);
 
@@ -72,6 +74,13 @@ export default function PrintReceiptPreviewModal({
                         </button>
                     </div>
                 </div>
+
+                {/* Optional Toolbar (e.g. Split Bill Category Switcher) */}
+                {toolbar && (
+                    <div className="px-4 sm:px-6 py-2.5 bg-slate-50/80 border-b border-slate-200/80 shrink-0">
+                        {toolbar}
+                    </div>
+                )}
 
                 {/* Live A4 Document Preview Frame */}
                 <div className="flex-1 overflow-y-auto p-4 bg-slate-200/60 flex justify-center">
