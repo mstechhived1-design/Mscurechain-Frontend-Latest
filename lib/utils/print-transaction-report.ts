@@ -477,9 +477,7 @@ const buildReportBodyHTML = (
         
         let receiptTotal = 0;
         reportData.payments.forEach((p: any, idx: number) => {
-            const st = String(p.status || p.transactionType || '').trim().toLowerCase();
-            const isPaid = (!st || st === 'paid' || st === 'completed' || st === 'settlement' || st === 'advance' || st === 'success' || st === 'cleared') && !st.includes('fail') && !st.includes('cancel') && !st.includes('reverse') && !st.includes('pend');
-            if (isPaid) {
+            if (isPaidReceipt(p)) {
                 receiptTotal += Number(p.amount || 0);
                 
                 let modeText = p.mode || p.paymentMode || 'Paid';
@@ -598,27 +596,91 @@ const calcItemsTotal = (items: any[] = [], qtyKey: string): number =>
         return sum + (Number(item?.rate || 0) * qty);
     }, 0);
 
-/**
- * Allocates `totalValue` proportionally across `weights` in whole-rupee increments
- * so the split amounts sum to the exact combined total with zero rounding drift.
- */
-const allocateProportionally = (totalValue: number, weights: number[]): number[] => {
-    const sumWeights = weights.reduce((s, w) => s + w, 0);
-    if (sumWeights <= 0 || totalValue <= 0) return weights.map(() => 0);
+type DepartmentCategory = Exclude<SplitBillCategory, 'all'>;
 
-    const exact = weights.map((w) => (totalValue * w) / sumWeights);
-    const floors = exact.map((v) => Math.floor(v));
-    let remainder = Math.round(totalValue - floors.reduce((s, v) => s + v, 0));
+const DEPARTMENT_PRIORITY: DepartmentCategory[] = ['hospital', 'diagnostics', 'pharmacy'];
 
-    const order = exact
-        .map((v, idx) => ({ idx, frac: v - floors[idx] }))
-        .sort((a, b) => b.frac - a.frac);
+const roundCurrency = (n: number): number => Math.round(n * 100) / 100;
 
-    for (let i = 0; i < order.length && remainder > 0; i++) {
-        floors[order[i].idx] += 1;
-        remainder -= 1;
+function isPaidReceipt(p: any): boolean {
+    const st = String(p?.status || p?.transactionType || '').trim().toLowerCase();
+    return (!st || st === 'paid' || st === 'completed' || st === 'settlement' || st === 'advance' || st === 'success' || st === 'cleared')
+        && !st.includes('fail') && !st.includes('cancel') && !st.includes('reverse') && !st.includes('pend');
+}
+
+const collectInvoiceRefs = (items: any[] = [], nameKeys: string[] = []): Set<string> => {
+    const refs = new Set<string>();
+    const addRef = (val: unknown) => {
+        const s = String(val || '').trim().toUpperCase();
+        if (s) refs.add(s);
+    };
+    for (const item of items) {
+        addRef(item?.invoiceNumber);
+        addRef(item?.billNumber);
+        addRef(item?.reference);
+        addRef(item?.sampleId);
+        if (Array.isArray(item?.detailedItems)) {
+            for (const sub of item.detailedItems) {
+                addRef(sub?.invoiceNumber);
+                addRef(sub?.billNumber);
+            }
+        }
+        for (const key of nameKeys) {
+            const text = String(item?.[key] || '');
+            for (const match of text.matchAll(/\(([A-Z]{2,}[-\/]?\d+[A-Z0-9-\/]*)\)/gi)) {
+                addRef(match[1]);
+            }
+        }
     }
-    return floors;
+    return refs;
+};
+
+/**
+ * Separates direct Pharmacy / Lab receipts (matched by bill ref or description) from
+ * general Hospital advance & settlement receipts so split bills show only their own receipts.
+ */
+const partitionPaymentsByCategory = (
+    payments: any[] = [],
+    meds: any[] = [],
+    diags: any[] = [],
+    rads: any[] = []
+) => {
+    const pharmacyRefs = collectInvoiceRefs(meds, ['medicineName', 'name', 'sourceDesc']);
+    const diagRefs = collectInvoiceRefs([...diags, ...rads], ['testName', 'serviceName', 'name', 'sourceDesc']);
+
+    const direct: Record<DepartmentCategory, any[]> = {
+        hospital: [],
+        pharmacy: [],
+        diagnostics: [],
+    };
+    const general: any[] = [];
+
+    for (const p of payments) {
+        if (!isPaidReceipt(p)) continue;
+
+        const refs = [p?.receiptNo, p?.receiptNumber, p?.reference, p?.invoiceNumber, p?.billNumber]
+            .map((v) => String(v || '').trim().toUpperCase())
+            .filter(Boolean);
+        const desc = [p?.description, p?.notes, p?.type, p?.source, p?.category]
+            .map((v) => String(v || '').toLowerCase())
+            .join(' ');
+        const isHospitalAdvance =
+            desc.includes('hospital') || desc.includes('ipd advance') || desc.includes('ward') || desc.includes('admission');
+
+        if (refs.some((r) => pharmacyRefs.has(r))) {
+            direct.pharmacy.push(p);
+        } else if (refs.some((r) => diagRefs.has(r))) {
+            direct.diagnostics.push(p);
+        } else if (!isHospitalAdvance && (desc.includes('pharmacy') || desc.includes('pharma') || desc.includes('medicine'))) {
+            direct.pharmacy.push(p);
+        } else if (!isHospitalAdvance && (desc.includes('lab') || desc.includes('diag') || desc.includes('radiolog') || desc.includes('pathology') || desc.includes('scan') || desc.includes('x-ray'))) {
+            direct.diagnostics.push(p);
+        } else {
+            general.push(p);
+        }
+    }
+
+    return { direct, general };
 };
 
 export const getSplitBillSections = (
@@ -644,12 +706,20 @@ export const getSplitBillSections = (
     const diags = cfg.investigations ? (reportData?.diags || []) : [];
     const rads = cfg.radiology ? (reportData?.rads || []) : [];
 
+    const partition = partitionPaymentsByCategory(
+        reportData?.payments || [],
+        reportData?.meds || [],
+        reportData?.diags || [],
+        reportData?.rads || []
+    );
+
     const rawSections: Array<{
-        category: Exclude<SplitBillCategory, 'all'>;
+        category: DepartmentCategory;
         label: string;
         customTitle: string;
         itemCount: number;
         grand: number;
+        payments: any[];
         sectionReportData: any;
         sectionConfig: any;
     }> = [];
@@ -663,12 +733,14 @@ export const getSplitBillSections = (
         const hospTitle = options?.isOPD
             ? 'OP Consultation & Services Bill'
             : (options?.isFinalBill ? 'IP Final Bill - Hospitalization & Clinical' : 'IP Interim Bill - Hospitalization & Clinical');
+        const hospPayments = [...partition.direct.hospital, ...partition.general];
         rawSections.push({
             category: 'hospital',
             label: 'Hospital Bill',
             customTitle: hospTitle,
             itemCount: hospCount,
             grand: hospGrand,
+            payments: hospPayments,
             sectionReportData: {
                 ...reportData,
                 doctors: docs,
@@ -677,6 +749,7 @@ export const getSplitBillSections = (
                 meds: [],
                 diags: [],
                 rads: [],
+                payments: hospPayments,
             },
             sectionConfig: { ...cfg, pharmacy: false, investigations: false, radiology: false },
         });
@@ -690,6 +763,7 @@ export const getSplitBillSections = (
             customTitle: options?.isFinalBill ? 'IP Pharmacy Final Bill - Detailed' : 'Pharmacy Bill - Detailed',
             itemCount: meds.length,
             grand: medGrand,
+            payments: partition.direct.pharmacy,
             sectionReportData: {
                 ...reportData,
                 doctors: [],
@@ -698,6 +772,7 @@ export const getSplitBillSections = (
                 meds,
                 diags: [],
                 rads: [],
+                payments: partition.direct.pharmacy,
             },
             sectionConfig: { ...cfg, consultations: false, wards: false, services: false, investigations: false, radiology: false },
         });
@@ -712,6 +787,7 @@ export const getSplitBillSections = (
             customTitle: 'Diagnostics & Radiology Bill - Detailed',
             itemCount: diagCount,
             grand: diagGrand,
+            payments: partition.direct.diagnostics,
             sectionReportData: {
                 ...reportData,
                 doctors: [],
@@ -720,20 +796,68 @@ export const getSplitBillSections = (
                 meds: [],
                 diags,
                 rads,
+                payments: partition.direct.diagnostics,
             },
             sectionConfig: { ...cfg, consultations: false, wards: false, services: false, pharmacy: false },
         });
     }
 
-    const weights = rawSections.map((s) => Math.max(0, s.grand));
-    const discAlloc = allocateProportionally(Number(totals?.discount || 0), weights);
-    const paidAlloc = allocateProportionally(Number(totals?.totalPaid || 0), weights);
+    const sectionByCat = new Map(rawSections.map((s) => [s.category, s]));
+    const sumAmounts = (arr: any[]) => arr.reduce((sum, p) => sum + Number(p?.amount || 0), 0);
+    const directPaid: Record<DepartmentCategory, number> = {
+        hospital: sectionByCat.has('hospital') ? sumAmounts(partition.direct.hospital) : 0,
+        diagnostics: sectionByCat.has('diagnostics') ? sumAmounts(partition.direct.diagnostics) : 0,
+        pharmacy: sectionByCat.has('pharmacy') ? sumAmounts(partition.direct.pharmacy) : 0,
+    };
 
-    return rawSections.map((s, idx) => {
-        const discount = discAlloc[idx] || 0;
-        const totalPaid = paidAlloc[idx] || 0;
-        const afterDiscount = Math.max(0, s.grand - discount);
-        const rawBal = afterDiscount - totalPaid;
+    // Apply concession to Hospitalization first; never deduct general hospital discount
+    // from directly paid counter Pharmacy / Lab MRP bills unless those exceed everything else.
+    const discountByCat: Record<DepartmentCategory, number> = { hospital: 0, diagnostics: 0, pharmacy: 0 };
+    let remDiscount = Math.max(0, Number(totals?.discount || 0));
+    for (const passCapFn of [
+        (cat: DepartmentCategory, grand: number) =>
+            cat === 'hospital' ? grand : Math.max(0, grand - directPaid[cat]),
+        (cat: DepartmentCategory, grand: number) => Math.max(0, grand - discountByCat[cat]),
+    ]) {
+        for (const cat of DEPARTMENT_PRIORITY) {
+            const sec = sectionByCat.get(cat);
+            if (!sec || remDiscount <= 0) continue;
+            const cap = Math.max(0, passCapFn(cat, sec.grand));
+            const give = roundCurrency(Math.min(remDiscount, cap));
+            discountByCat[cat] = roundCurrency(discountByCat[cat] + give);
+            remDiscount = roundCurrency(Math.max(0, remDiscount - give));
+        }
+    }
+
+    // Seed each department with its matched direct receipts, then cover remaining net balances
+    // from the general hospital payment pool (Hospital -> Lab -> ward Pharmacy).
+    const paidByCat: Record<DepartmentCategory, number> = { hospital: 0, diagnostics: 0, pharmacy: 0 };
+    let remPaid = Math.max(0, Number(totals?.totalPaid || 0));
+    for (const cat of ['pharmacy', 'diagnostics', 'hospital'] as DepartmentCategory[]) {
+        if (!sectionByCat.has(cat) || remPaid <= 0) continue;
+        const take = roundCurrency(Math.min(remPaid, Math.max(0, directPaid[cat])));
+        paidByCat[cat] = take;
+        remPaid = roundCurrency(Math.max(0, remPaid - take));
+    }
+    for (const cat of DEPARTMENT_PRIORITY) {
+        const sec = sectionByCat.get(cat);
+        if (!sec || remPaid <= 0) continue;
+        const afterDisc = Math.max(0, sec.grand - discountByCat[cat]);
+        const unpaidNeed = Math.max(0, afterDisc - paidByCat[cat]);
+        const give = roundCurrency(Math.min(remPaid, unpaidNeed));
+        paidByCat[cat] = roundCurrency(paidByCat[cat] + give);
+        remPaid = roundCurrency(Math.max(0, remPaid - give));
+    }
+    if (remPaid > 0 && rawSections.length > 0) {
+        const fallbackCat = sectionByCat.has('hospital') ? 'hospital' : rawSections[0].category;
+        paidByCat[fallbackCat] = roundCurrency(paidByCat[fallbackCat] + remPaid);
+    }
+
+    return rawSections.map((s) => {
+        const discount = discountByCat[s.category];
+        const totalPaid = paidByCat[s.category];
+        const afterDiscount = roundCurrency(Math.max(0, s.grand - discount));
+        const rawBal = roundCurrency(afterDiscount - totalPaid);
         const balance = (rawBal < 0 && rawBal > -1) ? 0 : rawBal;
         return {
             category: s.category,
@@ -776,8 +900,7 @@ export const generateSplitBillsHTML = (
 
     const baseInvoiceNo = `K-PRB${new Date().getTime().toString().slice(-8)}`;
     const bodyParts = selected.map((sec, idx) => {
-        // Show Receipt Details table on the first split bill when printing all, or always when printing a single split
-        const showReceiptsOnThisBill = printConfig?.receipts !== false && (selected.length === 1 || idx === 0);
+        const showReceiptsOnThisBill = printConfig?.receipts !== false && sec.reportData.payments.length > 0;
         const { bodyHtml } = buildReportBodyHTML(
             hospital,
             patient,
@@ -831,12 +954,6 @@ const normalizePaymentModeLabel = (rawMode: unknown): string => {
     if (low.includes('wallet')) return 'Digital Wallet';
     if (low === 'cheque' || low === 'check') return 'Cheque';
     return clean.replace(/\b\w/g, (ch) => ch.toUpperCase());
-};
-
-const isPaidReceipt = (p: any): boolean => {
-    const st = String(p?.status || p?.transactionType || '').trim().toLowerCase();
-    return (!st || st === 'paid' || st === 'completed' || st === 'settlement' || st === 'advance' || st === 'success' || st === 'cleared')
-        && !st.includes('fail') && !st.includes('cancel') && !st.includes('reverse') && !st.includes('pend');
 };
 
 /**
