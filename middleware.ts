@@ -128,16 +128,22 @@ async function silentRefresh(
   csrfToken?: string,
   sessionId?: string,
   role?: string,
+  requestHost?: string,
 ) {
-  let rawApiUrl =
-    process.env.BACKEND_INTERNAL_URL ||
-    process.env.NEXT_PUBLIC_API_URL ||
-    "https://mscurechain-backend-latest-production.up.railway.app/api";
+  const isLocalReq = Boolean(
+    requestHost && (requestHost.includes("localhost") || requestHost.includes("127.0.0.1"))
+  );
+  let rawApiUrl = isLocalReq
+    ? "http://localhost:5003/api"
+    : process.env.BACKEND_INTERNAL_URL ||
+      process.env.NEXT_PUBLIC_API_URL ||
+      "https://mscurechain-backend-latest-production.up.railway.app/api";
 
   if (rawApiUrl.startsWith("/")) {
-    rawApiUrl =
-      process.env.BACKEND_INTERNAL_URL ||
-      "https://mscurechain-backend-latest-production.up.railway.app/api";
+    rawApiUrl = isLocalReq
+      ? "http://localhost:5003/api"
+      : process.env.BACKEND_INTERNAL_URL ||
+        "https://mscurechain-backend-latest-production.up.railway.app/api";
   }
 
   let API_URL = rawApiUrl.trim().replace(/\/+$/, "");
@@ -180,6 +186,7 @@ async function silentRefresh(
       const res = await fetch(`${API_URL}${endpoint}`, {
         method: "POST",
         headers,
+        body: JSON.stringify({ refreshToken }),
       });
 
       if (res.ok) {
@@ -208,6 +215,7 @@ async function silentRefresh(
         const retryRes = await fetch(`${API_URL}${endpoint}`, {
           method: "POST",
           headers,
+          body: JSON.stringify({ refreshToken }),
         });
         if (retryRes.ok) {
           const data = await retryRes.json();
@@ -444,6 +452,7 @@ export default async function middleware(request: NextRequest) {
       csrfForRefresh,
       rtSessionId,
       rtRole,
+      request.headers.get("host") || "",
     );
     if (refreshData) {
       accessToken = refreshData.accessToken;
@@ -663,17 +672,22 @@ export default async function middleware(request: NextRequest) {
       response.headers.set("X-CSRF-Token", refreshData.csrfToken);
     }
 
-    // Set cookies for the browser (Access Token matches its JWT expiry or defaults to 15m)
+    // Set cookies for the browser (matching JWT expiry or 365d)
+    const ONE_YEAR_SECONDS = 365 * 24 * 60 * 60;
+    const hostHeader = request.headers.get("host") || "";
+    const isLocalHost = hostHeader.includes("localhost") || hostHeader.includes("127.0.0.1");
+    const isProdSecure = process.env.NODE_ENV === "production" && !isLocalHost;
+
     const payload = decodeJwt(newAccessToken);
     const maxAge = payload?.exp
       ? Math.max(0, payload.exp - Math.floor(Date.now() / 1000))
-      : 1800;
+      : ONE_YEAR_SECONDS;
 
     const cookieOptions = {
       path: "/",
       maxAge: maxAge,
       httpOnly: false,
-      secure: process.env.NODE_ENV === "production",
+      secure: isProdSecure,
       sameSite: "lax" as const,
     };
     response.cookies.set("accessToken", newAccessToken, cookieOptions);
@@ -743,14 +757,14 @@ export default async function middleware(request: NextRequest) {
         // Enforce correct security attributes per cookie type if omitted by backend
         if (name === "refreshToken" || name.startsWith("refreshToken_")) {
           options.httpOnly = true;
-          if (!options.sameSite) options.sameSite = "lax"; // Changed from strict for port compatibility
-          if (!options.maxAge) options.maxAge = 7 * 24 * 60 * 60;
+          if (!options.sameSite) options.sameSite = "lax";
+          if (!options.maxAge) options.maxAge = ONE_YEAR_SECONDS;
         } else if (name.startsWith("csrf_token")) {
           options.httpOnly = false;
-          if (!options.maxAge) options.maxAge = 7 * 24 * 60 * 60;
+          if (!options.maxAge) options.maxAge = ONE_YEAR_SECONDS;
         } else if (name === "accessToken" || name.startsWith("accessToken_")) {
           options.httpOnly = false;
-          if (!options.maxAge) options.maxAge = 30 * 60;
+          if (!options.maxAge) options.maxAge = ONE_YEAR_SECONDS;
         }
 
         response.cookies.set(name, value, options);

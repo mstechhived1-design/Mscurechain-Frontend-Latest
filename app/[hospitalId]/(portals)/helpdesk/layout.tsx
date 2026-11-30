@@ -91,8 +91,13 @@ function DashboardLayout({ children }: { children: React.ReactNode }) {
         setIsMounted(true);
         useAuthStore.getState().initEvents();
         checkAuth();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    useEffect(() => {
         verifyLicense();
-    }, [checkAuth, isAuthenticated, verifyLicense]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [verifyLicense]);
 
     useEffect(() => {
         if (isInitialized) {

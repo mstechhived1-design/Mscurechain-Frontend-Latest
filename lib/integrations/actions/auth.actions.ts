@@ -5,6 +5,8 @@ import { apiServer } from '../api/apiServer';
 import { endpoints } from '../config';
 import type { LoginRequest, AuthResponse, MeResponse } from '../types';
 
+const ONE_YEAR_SECONDS = 365 * 24 * 60 * 60;
+
 export async function loginAction(data: LoginRequest): Promise<AuthResponse> {
   const response = await apiServer<any>(endpoints.auth.login, {
     method: 'POST',
@@ -25,7 +27,7 @@ export async function loginAction(data: LoginRequest): Promise<AuthResponse> {
 
     // Set hospitalId legacy cookie for discovery
     if (effectiveId) {
-      cookieStore.set('hospitalId', effectiveId, { path: '/', maxAge: 604800, sameSite: 'lax' });
+      cookieStore.set('hospitalId', effectiveId, { path: '/', maxAge: ONE_YEAR_SECONDS, sameSite: 'lax' });
     }
 
     const hospitalSuffix = effectiveId ? `_${effectiveId}` : "";
@@ -36,8 +38,7 @@ export async function loginAction(data: LoginRequest): Promise<AuthResponse> {
     const isLocal = !host || host.includes('localhost') || host.includes('127.0.0.1');
     const secureFlag = process.env.NODE_ENV === 'production' && !isLocal;
 
-    // ✅ ACCESS TOKEN: Dynamic TTL from backend .env (fallback 15m)
-    const ACCESS_TOKEN_MAX_AGE = accessTokenExpiresIn || 30 * 60; // default 1800s
+    const ACCESS_TOKEN_MAX_AGE = accessTokenExpiresIn || ONE_YEAR_SECONDS;
     if (accessToken) {
       cookieStore.set('accessToken', accessToken, {
         path: '/',
@@ -66,7 +67,7 @@ export async function loginAction(data: LoginRequest): Promise<AuthResponse> {
       }
     }
 
-    const REFRESH_TOKEN_MAX_AGE = refreshTokenExpiresIn || 7 * 24 * 60 * 60;
+    const REFRESH_TOKEN_MAX_AGE = refreshTokenExpiresIn || ONE_YEAR_SECONDS;
     if (refreshToken) {
       cookieStore.set('refreshToken', refreshToken, {
         path: '/',
@@ -106,12 +107,12 @@ export async function loginAction(data: LoginRequest): Promise<AuthResponse> {
     }
 
     if (role) {
-      cookieStore.set('userRole', role, { path: '/', maxAge: 604800, sameSite: 'lax' });
+      cookieStore.set('userRole', role, { path: '/', maxAge: REFRESH_TOKEN_MAX_AGE, sameSite: 'lax' });
       if (hospitalSuffix) {
-        cookieStore.set(`userRole${hospitalSuffix}`, role, { path: '/', maxAge: 604800, sameSite: 'lax' });
+        cookieStore.set(`userRole${hospitalSuffix}`, role, { path: '/', maxAge: REFRESH_TOKEN_MAX_AGE, sameSite: 'lax' });
       }
       if (roleSuffix) {
-        cookieStore.set(`userRole${roleSuffix}`, role, { path: '/', maxAge: 604800, sameSite: 'lax' });
+        cookieStore.set(`userRole${roleSuffix}`, role, { path: '/', maxAge: REFRESH_TOKEN_MAX_AGE, sameSite: 'lax' });
       }
     }
   }
@@ -154,7 +155,7 @@ export async function syncSessionAction(
   const roleSuffix = role ? `_${role.toLowerCase()}` : "";
 
   // ✅ ACCESS TOKEN: Dynamic TTL from backend .env
-  const ACCESS_TOKEN_MAX_AGE = accessExpiry || 30 * 60; // fallback 1800s
+  const ACCESS_TOKEN_MAX_AGE = accessExpiry || ONE_YEAR_SECONDS;
   
   const host = (await nextHeaders).get('host');
   const isLocal = !host || host.includes('localhost') || host.includes('127.0.0.1');
@@ -188,7 +189,7 @@ export async function syncSessionAction(
     }
   }
 
-  const REFRESH_TOKEN_MAX_AGE = refreshExpiry || 7 * 24 * 60 * 60; // fallback 7d
+  const REFRESH_TOKEN_MAX_AGE = refreshExpiry || ONE_YEAR_SECONDS;
 
   // ✅ REFRESH TOKEN: Only set if non-empty.
   if (refreshToken) {

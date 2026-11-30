@@ -65,8 +65,13 @@ const PharmacyLayout = ({ children }: { children: React.ReactNode }) => {
         setIsMounted(true);
         useAuthStore.getState().initEvents();
         checkAuth();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    useEffect(() => {
         verifyLicense();
-    }, [checkAuth, isAuthenticated]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isAuthenticated]);
 
     const verifyLicense = async () => {
         if (isLoginPage || !isAuthenticated) {

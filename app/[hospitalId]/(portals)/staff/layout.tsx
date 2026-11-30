@@ -56,8 +56,13 @@ function StaffLayout({ children }: { children: React.ReactNode }) {
         setIsMounted(true);
         initEvents();
         checkAuth();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    useEffect(() => {
         verifyLicense();
-    }, [checkAuth, initEvents, isAuthenticated]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isAuthenticated]);
 
     const verifyLicense = async () => {
         if (!isAuthenticated) {

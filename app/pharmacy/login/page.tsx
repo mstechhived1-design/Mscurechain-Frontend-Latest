@@ -73,36 +73,8 @@ function PharmacyLogin() {
                 return;
             }
 
-            const { accessToken, user, sessionId } = response as any;
-
-            if (accessToken) {
-                const { setAccessToken } = await import('@/lib/integrations');
-                setAccessToken(accessToken);
-            }
-
-            // Normalize _id → id
-            if ((user as any)._id && !(user as any).id) {
-                (user as any).id = (user as any)._id;
-            }
-
-            // Store user session (mirrors authStore.login pattern)
-            localStorage.setItem("user", JSON.stringify(user));
-            localStorage.setItem("lastAuthCheck", Date.now().toString());
-            if (sessionId) localStorage.setItem("sessionId", sessionId);
-            localStorage.setItem("tabAuthorized", "true");
-
-            // hospitalId cookie for server actions discovery
-            const rawId = (user as any).hospital || (user as any).hospitalId;
-            const userHospitalIdStr = (rawId && typeof rawId === 'object') ? (rawId._id || rawId.id) : rawId;
-            if (userHospitalIdStr) {
-                const hospitalIdStr = userHospitalIdStr.toString();
-                localStorage.setItem("activeHospitalId", hospitalIdStr);
-                document.cookie = `hospitalId=${hospitalIdStr}; path=/; max-age=604800; SameSite=Lax`;
-            }
-
-
-            // Update store
-            setUser(user as any);
+            await useAuthStore.getState().applyAuthSession(response);
+            const user = (response as any)?.user || useAuthStore.getState().user;
 
             // Success Redirect
             toast.success("Login successful!", {

@@ -142,7 +142,8 @@ export async function emergencyApiClient<T>(
         }
 
         isRefreshing = true;
-        console.log('🔄 Refreshing emergency token (from cookie)...');
+        console.log('🔄 Refreshing emergency token...');
+        const storedRefreshToken = localStorage.getItem('refreshToken');
 
         try {
             const refreshRes = await fetch(`${API_CONFIG.BASE_URL}/emergency/auth/refresh`, {
@@ -152,6 +153,7 @@ export async function emergencyApiClient<T>(
                 ...(csrfToken && { 'X-CSRF-Token': csrfToken }),
                 ...(sessionId && { 'X-Session-Id': sessionId })
               },
+              body: storedRefreshToken ? JSON.stringify({ refreshToken: storedRefreshToken }) : undefined,
               credentials: "include",
             });
 

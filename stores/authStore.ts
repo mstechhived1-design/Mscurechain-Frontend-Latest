@@ -9,11 +9,13 @@ import { authService, type RegisterRequest, setAccessToken, getAccessToken } fro
 let _isLoggingOut = false;
 
 // ── Proactive Refresh Scheduler ───────────────────────────────────────────────
-// Schedules a silent token refresh 60 seconds before the access token expires,
-// preventing users from ever hitting a 401 during normal in-session usage.
+// Schedules a silent token refresh 60 seconds before the access token expires.
+// Steps cleanly in <= 20-day hops so 365-day JWTs never overflow 32-bit setTimeout!
+const ONE_YEAR_SECONDS = 365 * 24 * 60 * 60;
+const MAX_TIMEOUT_HOP_MS = 1_728_000_000; // 20 days (safe below 2^31-1 ms)
 let _proactiveRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 
-const scheduleProactiveRefresh = (accessToken: string) => {
+export const scheduleProactiveRefresh = (accessToken: string) => {
   if (typeof window === "undefined") return;
   if (_proactiveRefreshTimer) {
     clearTimeout(_proactiveRefreshTimer);
@@ -25,16 +27,23 @@ const scheduleProactiveRefresh = (accessToken: string) => {
     const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
     if (!payload.exp) return;
     const expiresInMs = payload.exp * 1000 - Date.now();
-    const refreshInMs = Math.max(expiresInMs - 60_000, 5000); // 60s before expiry, min 5s
-    console.log(`[Auth] ⏰ Proactive refresh scheduled in ${Math.round(refreshInMs / 1000)}s`);
+    if (expiresInMs <= 0) return;
+
+    const targetDelayMs = Math.max(expiresInMs - 60_000, 5000); // 60s before expiry, min 5s
+
+    if (targetDelayMs > MAX_TIMEOUT_HOP_MS) {
+      // Wait 20 days and re-evaluate; avoid 32-bit timer overflow and unnecessary early refreshes
+      _proactiveRefreshTimer = setTimeout(() => scheduleProactiveRefresh(accessToken), MAX_TIMEOUT_HOP_MS);
+      return;
+    }
+
+    console.log(`[Auth] ⏰ Proactive refresh scheduled in ${Math.round(targetDelayMs / 1000)}s`);
     _proactiveRefreshTimer = setTimeout(async () => {
       try {
-        // ✅ FIX #2: Use raw fetch directly — apiClient already prefixes /api/
-        // so calling apiClient("/api/auth/refresh") = BASE_URL+/api/auth/refresh = /api/api/auth/refresh (404)
-        // The correct path is BASE_URL+/auth/refresh → /api/auth/refresh ✓
         const { API_CONFIG } = await import("@/lib/integrations/config");
         const sessionId = typeof sessionStorage !== "undefined" ? sessionStorage.getItem("sessionId") : null;
         const activeHospitalId = typeof localStorage !== "undefined" ? localStorage.getItem("activeHospitalId") : null;
+        const storedRefreshToken = typeof localStorage !== "undefined" ? localStorage.getItem("refreshToken") : null;
         const getCsrfCookie = (name: string) => {
           if (typeof document === "undefined") return null;
           const match = document.cookie.match(new RegExp('(^|;\\s*)' + name + '=([^;]*)'));
@@ -55,21 +64,23 @@ const scheduleProactiveRefresh = (accessToken: string) => {
         const res = await fetch(`${API_CONFIG.BASE_URL}/auth/refresh`, {
           method: "POST",
           headers: refreshHeaders,
+          body: storedRefreshToken ? JSON.stringify({ refreshToken: storedRefreshToken }) : undefined,
           credentials: "include",
         });
         if (res.ok) {
           const data = await res.json();
           if (data?.accessToken) {
             setAccessToken(data.accessToken);
+            localStorage.setItem("accessToken", data.accessToken);
+            if (data.refreshToken) localStorage.setItem("refreshToken", data.refreshToken);
             scheduleProactiveRefresh(data.accessToken); // Schedule the next rotation
             console.log("[Auth] ✅ Proactive refresh succeeded");
 
-            // ✅ FIX: Sync new tokens to Next.js server so RSC navigations don't fail and log users out!
             try {
               const { syncSessionAction } = await import("@/lib/integrations/actions/auth.actions");
               await syncSessionAction(
                 data.accessToken,
-                "", // HttpOnly refresh token
+                data.refreshToken || "",
                 data.csrfToken || "",
                 data.accessTokenExpiresIn,
                 data.refreshTokenExpiresIn,
@@ -79,7 +90,6 @@ const scheduleProactiveRefresh = (accessToken: string) => {
               console.warn("[Auth] Proactive syncSessionAction soft-error:", err);
             }
 
-            // ✅ Update socket with fresh token
             try {
               const { updateSocketToken } = await import("@/lib/integrations/api/socket");
               updateSocketToken(data.accessToken).catch(() => {});
@@ -91,7 +101,7 @@ const scheduleProactiveRefresh = (accessToken: string) => {
       } catch (e) {
         console.warn("[Auth] Proactive refresh failed — interceptor will handle 401:", e);
       }
-    }, refreshInMs);
+    }, targetDelayMs);
   } catch (e) {
     console.warn("[Auth] Proactive refresh scheduling error:", e);
   }
@@ -141,6 +151,7 @@ interface AuthState {
   isLoading: boolean;
   isInitialized: boolean;
   login: (identifier: string, password: string) => Promise<any>;
+  applyAuthSession: (response: any) => Promise<any>;
   register: (data: any) => Promise<void>;
   logout: (broadcast?: boolean) => void;
   initializeAuth: (force?: boolean) => Promise<void>;
@@ -197,7 +208,7 @@ const clearQueryCachesSafe = () => {
 const _secureFlag = () =>
   typeof window !== 'undefined' && window.location.protocol === 'https:' ? '; Secure' : '';
 
-const setCookie = (name: string, value: string, maxAge = 604800) => {
+const setCookie = (name: string, value: string, maxAge = ONE_YEAR_SECONDS) => {
   if (typeof document === 'undefined') return;
   document.cookie = `${name}=${value}; path=/; max-age=${maxAge}; SameSite=Lax${_secureFlag()}`;
 };
@@ -373,167 +384,162 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return response;
       }
 
-      const {
-        // ✅ FIX (Bug 5): Support both top-level (new) and nested tokens.{} (legacy fallback)
-        accessToken:    _at,
-        csrfToken:      _csrf,
-        sessionId:      _sid,
-        user,
-        tokens,
-        accessTokenExpiresIn,
-        refreshTokenExpiresIn,
-      } = response as any;
-      const accessToken = _at || tokens?.accessToken;
-      const csrfToken   = _csrf || tokens?.csrfToken;
-      const refreshToken = (response as any)?.refreshToken || tokens?.refreshToken;
-      const sessionId   = _sid || tokens?.sessionId;
-      if (!user) throw new Error("Authentication failed: No user data returned.");
-
-      // Resolution of hospital context
-      const isPatientRole = (user as any).role?.toLowerCase() === 'patient';
-      const _rawHospId = !isPatientRole ? ((user as any).hospital || (user as any).hospitalId) : null;
-      const userHospitalId: string | null = (_rawHospId && typeof _rawHospId === 'object')
-        ? (_rawHospId._id || _rawHospId.id || _rawHospId.toString())
-        : (_rawHospId ?? null);
-      
-      if (sessionId) console.log("[Auth] 💾 Session ID established:", sessionId);
-
-      if (accessToken) {
-        setAccessToken(accessToken);
-        localStorage.setItem("accessToken", accessToken);
-
-        // ✅ Set browser cookies for Next.js middleware and immediate client-side requests
-        const accessExp = accessTokenExpiresIn || 1800;
-        const refreshExp = refreshTokenExpiresIn || 604800;
-        setCookie("accessToken", accessToken, accessExp);
-        if (userHospitalId) {
-          setCookie(`accessToken_${userHospitalId}`, accessToken, accessExp);
-        }
-        if (user.role) {
-          const roleNorm = user.role.toLowerCase().replace(/-/g, "_");
-          setCookie(`accessToken_${roleNorm}`, accessToken, accessExp);
-          setCookie(`accessToken_${user.role.toLowerCase()}`, accessToken, accessExp);
-          setCookie("userRole", user.role.toLowerCase(), refreshExp);
-
-          if (refreshToken) {
-            setCookie("refreshToken", refreshToken, refreshExp);
-            setCookie(`refreshToken_${roleNorm}`, refreshToken, refreshExp);
-            setCookie(`refreshToken_${user.role.toLowerCase()}`, refreshToken, refreshExp);
-          }
-        }
-        if (csrfToken) {
-          setCookie("csrf_token", csrfToken, refreshExp);
-          if (user.role) {
-            const roleNorm = user.role.toLowerCase().replace(/-/g, "_");
-            setCookie(`csrf_token_${roleNorm}`, csrfToken, refreshExp);
-          }
-          if (userHospitalId) {
-            setCookie(`csrf_token_${userHospitalId}`, csrfToken, refreshExp);
-          }
-        }
-
-        // ✅ SYNC TO NEXT.JS SERVER: Essential for Next.js Middleware on localhost & Vercel
-        try {
-          const { syncSessionAction } = await import("@/lib/integrations/actions/auth.actions");
-          await syncSessionAction(
-            accessToken,
-            refreshToken || "",
-            csrfToken || "",
-            accessTokenExpiresIn,
-            refreshTokenExpiresIn,
-            user.role?.toLowerCase()
-          );
-        } catch (syncErr) {
-          console.warn("[Auth] Login syncSessionAction soft-error:", syncErr);
-        }
-
-        // ✅ FIX 3C: Schedule proactive refresh so user never hits a 401 mid-session
-        scheduleProactiveRefresh(accessToken);
-
-        // ✅ FIX #4: Reset socket with fresh token so join_room succeeds immediately
-        try {
-          const { resetSocket } = await import("@/lib/integrations/api/socket");
-          resetSocket(accessToken);
-        } catch {}
-      }
-      
-      const userId = (user as any)._id || user.id;
-      if (!userId) throw new Error("Authentication failed: Invalid MongoDB User ID.");
-      
-      // ✅ MongoDB ObjectId validation (24 hex chars)
-      const isMongoId = /^[0-9a-fA-F]{24}$/.test(userId);
-      if (!isMongoId) {
-        console.warn("[Auth] ⚠️ User ID is not a standard MongoDB ObjectId format:", userId);
-      }
-
-      // Map _id to id if necessary
-      if ((user as any)._id && !user.id) {
-        user.id = (user as any)._id;
-      }
-
-      // Store non-sensitive session cache (tab-isolated via localStorage, PII-scrubbed)
-      localStorage.setItem("user", JSON.stringify(scrubUserForStorage(user)));
-      localStorage.setItem("lastAuthCheck", Date.now().toString());
-      if (sessionId) {
-        sessionStorage.setItem("sessionId", sessionId);
-      }
-
-      if (!isPatientRole) {
-        if (userHospitalId) {
-          console.log("[Auth] 🏥 Setting Hospital Context:", userHospitalId);
-          localStorage.setItem("activeHospitalId", userHospitalId);
-          setCookie("hospitalId", userHospitalId);
-        } else {
-          expireCookie("hospitalId");
-          localStorage.removeItem("activeHospitalId");
-        }
-      } else {
-        console.log("[Auth] 👤 Patient login — skipping hospital context (global user, no hospital binding)");
-        localStorage.removeItem("activeHospitalId");
-        expireCookie("hospitalId");
-      }
-
-      // ✅ SECURITY: CSRF token (Double Submit Cookie pattern) is set by backend.
-      // We no longer write redundant cookies from frontend.
-      if (user.role) {
-        localStorage.setItem("userRole", user.role.toLowerCase());
-      }
-
-      // PERSISTENT USER PROFILE (No sensitive data)
-      const lastUserId = user.id || (user as any)._id;
-      if (lastUserId) {
-        const uidStr = lastUserId.toString();
-        // ✅ SECURITY: Scrub PII before writing to localStorage (persists across sessions)
-        safeLocalStorage.setItem(`profile_${uidStr}`, JSON.stringify(scrubUserForStorage(user)));
-        
-        const userRole = user.role ? user.role.toLowerCase() : "";
-        if (userHospitalId && userRole) {
-          safeLocalStorage.setItem(`profile_role_${userHospitalId}_${userRole}`, uidStr);
-        }
-        
-        safeLocalStorage.setItem("lastUserId", uidStr);
-      }
-
-      try {
-        const channel = new BroadcastChannel('msc_auth');
-        channel.postMessage({ type: 'LOGIN' });
-        channel.close();
-      } catch {}
-
-      set({
-        user: stabilizeUser(user),
-        isAuthenticated: true,
-        isLoading: false,
-        isInitialized: true,
-        isTabAuthorized: true,
-      });
-
-      return response;
+      return await get().applyAuthSession(response);
     } catch (error) {
       console.error("[Auth] Login failed:", error);
       set({ isLoading: false });
       throw error;
     }
+  },
+
+  applyAuthSession: async (response: any) => {
+    const {
+      accessToken: _at,
+      csrfToken: _csrf,
+      sessionId: _sid,
+      user,
+      tokens,
+      accessTokenExpiresIn,
+      refreshTokenExpiresIn,
+    } = response as any;
+    const accessToken = _at || tokens?.accessToken;
+    const csrfToken = _csrf || tokens?.csrfToken;
+    const refreshToken = (response as any)?.refreshToken || tokens?.refreshToken;
+    const sessionId = _sid || tokens?.sessionId;
+    if (!user) throw new Error("Authentication failed: No user data returned.");
+
+    const isPatientRole = (user as any).role?.toLowerCase() === 'patient';
+    const _rawHospId = !isPatientRole ? ((user as any).hospital || (user as any).hospitalId) : null;
+    const userHospitalId: string | null = (_rawHospId && typeof _rawHospId === 'object')
+      ? (_rawHospId._id || _rawHospId.id || _rawHospId.toString())
+      : (_rawHospId ?? null);
+
+    if (sessionId) console.log("[Auth] 💾 Session ID established:", sessionId);
+
+    const userId = (user as any)._id || user.id;
+    if (!userId) throw new Error("Authentication failed: Invalid MongoDB User ID.");
+
+    if ((user as any)._id && !user.id) {
+      user.id = (user as any)._id;
+    }
+
+    const accessExp = accessTokenExpiresIn || ONE_YEAR_SECONDS;
+    const refreshExp = refreshTokenExpiresIn || ONE_YEAR_SECONDS;
+    const roleLower = user.role ? user.role.toLowerCase() : "";
+
+    if (accessToken) {
+      setAccessToken(accessToken);
+      localStorage.setItem("accessToken", accessToken);
+      if (refreshToken) {
+        localStorage.setItem("refreshToken", refreshToken);
+      }
+
+      setCookie("accessToken", accessToken, accessExp);
+      if (userHospitalId) {
+        setCookie(`accessToken_${userHospitalId}`, accessToken, accessExp);
+      }
+      if (roleLower) {
+        const roleNorm = roleLower.replace(/-/g, "_");
+        setCookie(`accessToken_${roleNorm}`, accessToken, accessExp);
+        setCookie(`accessToken_${roleLower}`, accessToken, accessExp);
+        setCookie("userRole", roleLower, refreshExp);
+
+        if (refreshToken) {
+          setCookie("refreshToken", refreshToken, refreshExp);
+          setCookie(`refreshToken_${roleNorm}`, refreshToken, refreshExp);
+          setCookie(`refreshToken_${roleLower}`, refreshToken, refreshExp);
+        }
+      }
+      if (csrfToken) {
+        setCookie("csrf_token", csrfToken, refreshExp);
+        if (roleLower) {
+          const roleNorm = roleLower.replace(/-/g, "_");
+          setCookie(`csrf_token_${roleNorm}`, csrfToken, refreshExp);
+        }
+        if (userHospitalId) {
+          setCookie(`csrf_token_${userHospitalId}`, csrfToken, refreshExp);
+        }
+      }
+
+      if (!isPatientRole && userHospitalId) {
+        localStorage.setItem("activeHospitalId", userHospitalId);
+        setCookie("hospitalId", userHospitalId, refreshExp);
+      } else if (isPatientRole) {
+        localStorage.removeItem("activeHospitalId");
+        expireCookie("hospitalId");
+      }
+
+      try {
+        const { syncSessionAction } = await import("@/lib/integrations/actions/auth.actions");
+        await syncSessionAction(
+          accessToken,
+          refreshToken || "",
+          csrfToken || "",
+          accessExp,
+          refreshExp,
+          roleLower || undefined
+        );
+      } catch (syncErr) {
+        console.warn("[Auth] Session syncSessionAction soft-error:", syncErr);
+      }
+
+      scheduleProactiveRefresh(accessToken);
+
+      try {
+        const { resetSocket } = await import("@/lib/integrations/api/socket");
+        resetSocket(accessToken);
+      } catch {}
+    }
+
+    localStorage.setItem("user", JSON.stringify(scrubUserForStorage(user)));
+    localStorage.setItem("lastAuthCheck", Date.now().toString());
+    localStorage.setItem("tabAuthorized", "true");
+    if (sessionId) {
+      sessionStorage.setItem("sessionId", sessionId);
+    }
+
+    if (!isPatientRole) {
+      if (userHospitalId) {
+        localStorage.setItem("activeHospitalId", userHospitalId);
+        setCookie("hospitalId", userHospitalId, refreshExp);
+      } else {
+        expireCookie("hospitalId");
+        localStorage.removeItem("activeHospitalId");
+      }
+    } else {
+      localStorage.removeItem("activeHospitalId");
+      expireCookie("hospitalId");
+    }
+
+    if (roleLower) {
+      localStorage.setItem("userRole", roleLower);
+    }
+
+    const lastUserId = user.id || (user as any)._id;
+    if (lastUserId) {
+      const uidStr = lastUserId.toString();
+      safeLocalStorage.setItem(`profile_${uidStr}`, JSON.stringify(scrubUserForStorage(user)));
+      if (userHospitalId && roleLower) {
+        safeLocalStorage.setItem(`profile_role_${userHospitalId}_${roleLower}`, uidStr);
+      }
+      safeLocalStorage.setItem("lastUserId", uidStr);
+    }
+
+    try {
+      const channel = new BroadcastChannel('msc_auth');
+      channel.postMessage({ type: 'LOGIN' });
+      channel.close();
+    } catch {}
+
+    set({
+      user: stabilizeUser(user),
+      isAuthenticated: true,
+      isLoading: false,
+      isInitialized: true,
+      isTabAuthorized: true,
+    });
+
+    return response;
   },
 
   verifySuperAdminOtp: async (otp: string, tempToken: string) => {
@@ -548,34 +554,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         body: JSON.stringify({ otp, tempToken }),
       });
 
-      const { user, accessToken, csrfToken, sessionId } = response;
-
-      if (accessToken) {
-        setAccessToken(accessToken);
-        scheduleProactiveRefresh(accessToken);
-      }
-
-      if (sessionId) {
-        sessionStorage.setItem("sessionId", sessionId);
-      }
-
-      localStorage.setItem("user", JSON.stringify(scrubUserForStorage(user)));
-      localStorage.setItem("userRole", user.role.toLowerCase());
-      localStorage.setItem("lastAuthCheck", Date.now().toString());
-
-      set({
-        user: stabilizeUser(user),
-        isAuthenticated: true,
-        isLoading: false,
-        isInitialized: true,
-        isTabAuthorized: true,
-      });
-
-      try {
-        const channel = new BroadcastChannel('msc_auth');
-        channel.postMessage({ type: 'LOGIN' });
-        channel.close();
-      } catch {}
+      await get().applyAuthSession(response);
     } catch (error) {
       set({ isLoading: false });
       throw error;

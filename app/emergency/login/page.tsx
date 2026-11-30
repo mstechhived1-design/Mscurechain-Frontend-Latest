@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { useRouter } from "next/navigation";
 import { emergencyService } from "@/lib/integrations/services/emergency.service";
+import { useAuthStore } from "@/stores/authStore";
 import { useTransition } from "react";
 import ProgressBar from "@/components/ui/ProgressBar";
 
@@ -36,45 +37,10 @@ function EmergencyLogin() {
         try {
             console.log("🚑 Initiating login for:", identifier);
             const response = await emergencyService.login(identifier, password) as any;
-            console.log("🚑 Login Response Received:", { 
-                hasTokens: !!response.tokens, 
-                hasAccessTokenRoot: !!response.accessToken,
-                userRole: response.user?.role,
-                keys: Object.keys(response)
+            await useAuthStore.getState().applyAuthSession({
+                ...response,
+                user: { ...(response.user || {}), role: response.user?.role || "ambulance" },
             });
-
-            // Store token in memory (primary for same-tab client-side use)
-            // AND in localStorage so apiClient restores it after the page reload
-            // Store token robustly (handle both nested and flat responses)
-            const accessToken = response.accessToken || response.tokens?.accessToken;
-            const refreshToken = response.refreshToken || response.tokens?.refreshToken;
-
-            if (accessToken) {
-                console.log("[Login] 🔑 Token acquired. Persisting to Storage...");
-                const { setAccessToken } = await import('@/lib/integrations');
-                setAccessToken(accessToken);
-            } else {
-                console.error("[Login] ❌ No access token found in any response field!");
-            }
-
-            localStorage.setItem("userRole", "ambulance");
-            localStorage.setItem("user", JSON.stringify(response.user));
-            localStorage.setItem('lastAuthCheck', Date.now().toString());
-            if (response.sessionId) localStorage.setItem("sessionId", response.sessionId);
-            localStorage.setItem("tabAuthorized", "true");
-
-            // MULTI-TENANCY: Store hospitalId
-            const rawIdVal = (response.user as any).hospital || (response.user as any).hospitalId;
-            const hospitalIdStr = (rawIdVal && typeof rawIdVal === 'object') ? (rawIdVal._id || rawIdVal.id) : rawIdVal;
-            
-            // hospitalId cookie is now supplemental for server actions discovery
-            if (hospitalIdStr) {
-                const hStr = hospitalIdStr.toString();
-                localStorage.setItem("activeHospitalId", hStr);
-                document.cookie = `hospitalId=${hStr}; path=/; max-age=604800; SameSite=Lax`;
-            }
-
-            // OVERWRITE COOKIES: Handled securely via HttpOnly on backend
 
             // Show navigation feedback
             setIsNavigating(true);

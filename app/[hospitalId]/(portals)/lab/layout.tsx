@@ -74,14 +74,19 @@ const LabLayout = ({ children }: { children: React.ReactNode }) => {
         setIsMounted(true);
         useAuthStore.getState().initEvents();
         checkAuth();
-        verifyLicense();
         const handleRefresh = () => {
             clearApiCache();
             fetchPendingCount();
         };
         window.addEventListener('refresh-lab-data', handleRefresh);
         return () => window.removeEventListener('refresh-lab-data', handleRefresh);
-    }, [checkAuth, isAuthenticated]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    useEffect(() => {
+        verifyLicense();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isAuthenticated]);
 
     const verifyLicense = async () => {
         if (!isAuthenticated) {

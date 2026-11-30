@@ -244,6 +244,9 @@ export async function apiClient<T>(
     if (!token) {
        token = getCookie("accessToken");
     }
+    if (!token) {
+       token = localStorage.getItem("accessToken");
+    }
   }
 
   // Construct headers more robustly
@@ -503,6 +506,7 @@ export async function apiClient<T>(
               try {
                 // ✅ Use getCsrfToken to correctly handle role-based suffixes like super-admin
                 const csrfTk = getCsrfToken();
+                const storedRefreshToken = localStorage.getItem("refreshToken");
                 const refreshHeaders: HeadersInit = { "Content-Type": "application/json" };
                 if (csrfTk) (refreshHeaders as any)["X-CSRF-Token"] = csrfTk;
                 if (sessionId) (refreshHeaders as any)["X-Session-Id"] = sessionId;
@@ -513,6 +517,7 @@ export async function apiClient<T>(
                 const refreshRes = await fetch(`${API_CONFIG.BASE_URL}/auth/refresh`, {
                   method: "POST",
                   headers: refreshHeaders,
+                  body: storedRefreshToken ? JSON.stringify({ refreshToken: storedRefreshToken }) : undefined,
                   credentials: "include"
                 });
 
@@ -521,6 +526,8 @@ export async function apiClient<T>(
                   const newToken = data.accessToken;
                   const newCsrfToken = data.csrfToken;
                   cachedToken = newToken;
+                  if (newToken) localStorage.setItem("accessToken", newToken);
+                  if (data.refreshToken) localStorage.setItem("refreshToken", data.refreshToken);
 
                   console.log(`[apiClient] ✅ Refresh successful.`);
 
@@ -528,7 +535,7 @@ export async function apiClient<T>(
                     const { syncSessionAction } = await import("@/lib/integrations/actions/auth.actions");
                     await syncSessionAction(
                       newToken,
-                      "",
+                      data.refreshToken || "",
                       newCsrfToken || "",
                       data.accessTokenExpiresIn,
                       data.refreshTokenExpiresIn,
@@ -580,6 +587,8 @@ export async function apiClient<T>(
                 // if the retryPromise eventually resolves. But for real failures, we logout.
                 console.error("[apiClient] 🚨 Refresh cycle failure:", error.message);
                 cachedToken = null;
+                localStorage.removeItem("accessToken");
+                localStorage.removeItem("refreshToken");
                 window.dispatchEvent(new Event("auth-logout"));
 
                 // 📡 BROADCAST FAILURE: Force all tabs to logout

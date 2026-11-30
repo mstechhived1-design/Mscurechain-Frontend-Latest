@@ -24,7 +24,6 @@ import ProgressBar from "@/components/ui/ProgressBar";
  * Useful as a generic entry point before hospital ID is known.
  */
 const RadiologyLoginPage = () => {
-    const { setUser } = useAuthStore();
     const router = useRouter();
     const [isPending, startTransition] = useTransition();
 
@@ -101,35 +100,8 @@ const RadiologyLoginPage = () => {
                 password: form.password,
             });
 
-            const { accessToken, user, sessionId } = response as any;
-
-            if (accessToken) {
-                const { setAccessToken } = await import('@/lib/integrations');
-                setAccessToken(accessToken);
-            }
-
-            // Normalize _id â†’ id
-            if ((user as any)._id && !(user as any).id) {
-                (user as any).id = (user as any)._id;
-            }
-
-            // Store user session (mirrors authStore.login pattern)
-            localStorage.setItem("user", JSON.stringify(user));
-            localStorage.setItem("lastAuthCheck", Date.now().toString());
-            if (sessionId) localStorage.setItem("sessionId", sessionId);
-            localStorage.setItem("tabAuthorized", "true");
-
-            // hospitalId cookie for server actions discovery
-            const rawId = (user as any).hospital || (user as any).hospitalId;
-            const userHospitalIdStr = (rawId && typeof rawId === 'object') ? (rawId._id || rawId.id) : rawId;
-            if (userHospitalIdStr) {
-                const hospitalIdStr = userHospitalIdStr.toString();
-                localStorage.setItem("activeHospitalId", hospitalIdStr);
-                document.cookie = `hospitalId=${hospitalIdStr}; path=/; max-age=604800; SameSite=Lax`;
-            }
-
-            // Update store
-            setUser(user as any);
+            await useAuthStore.getState().applyAuthSession(response);
+            const user = (response as any)?.user || useAuthStore.getState().user;
 
             toast.success("Welcome to Radiology Portal!", {
                 icon: '🩻',
