@@ -792,11 +792,11 @@ export default function TransactionReportsPage() {
     const params = useParams() as any;
     const searchParams = useSearchParams() as any;
     const patientId = searchParams?.get('patientId') || null;
-    const [loadReportId, setLoadReportId] = useState<string | null>(searchParams?.get('loadReport') || null);
+    const urlLoadReportId = searchParams?.get('loadReport') || null;
+    const [loadReportId, setLoadReportId] = useState<string | null>(urlLoadReportId);
     useEffect(() => {
-        const idFromUrl = searchParams?.get('loadReport') || null;
-        if (idFromUrl) setLoadReportId(idFromUrl);
-    }, [searchParams]);
+        setLoadReportId(urlLoadReportId);
+    }, [urlLoadReportId]);
     const formatParam = (searchParams?.get('format') as ReportTemplateFormat) || null;
 
     const [reportDate, setReportDate] = useState(new Date().toISOString().split('T')[0]);
@@ -823,7 +823,7 @@ export default function TransactionReportsPage() {
     const [savedReports, setSavedReports] = useState<any[]>([]);
     const [isSaving, setIsSaving] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
-    const [showPatientSearch, setShowPatientSearch] = useState(false);
+    const [patientSearchSource, setPatientSearchSource] = useState<'mobile' | 'desktop' | null>(null);
     const [isMobileFiltersOpen, setIsMobileFiltersOpen] = useState(false);
     const [totalAdmissionsCount, setTotalAdmissionsCount] = useState<number>(0);
     const [hasActiveAdmission, setHasActiveAdmission] = useState<boolean>(true);
@@ -1356,7 +1356,65 @@ export default function TransactionReportsPage() {
         ipd: any | null;
         opd: any | null;
     }>({ ipd: null, opd: null });
+    const availableEncountersRef = useRef<{ ipd: any | null; opd: any | null }>({ ipd: null, opd: null });
+    availableEncountersRef.current = availableEncounters;
     const [activeEncounterType, setActiveEncounterType] = useState<'IPD' | 'OPD'>('IPD');
+
+    const handleClearPatient = useCallback(() => {
+        if (patientId) {
+            try {
+                localStorage.removeItem(`txn_report_${patientId}`);
+                localStorage.removeItem(`txn_report_${patientId}_OPD`);
+                localStorage.removeItem(`discharge_draft_${patientId}`);
+                localStorage.removeItem(`discharge_data_${patientId}`);
+            } catch (e) {}
+        }
+        try {
+            localStorage.removeItem('txn_report_draft');
+            localStorage.removeItem('txn_report_draft_OPD');
+        } catch (e) {}
+        setPatientSearchSource(null);
+        setPatient(null);
+        setAdmission(null);
+        setDoctors([]);
+        setAdmis([]);
+        setMeds([]);
+        setServices([]);
+        setDiags([]);
+        setPay([]);
+        setDiscount(0);
+        setTotalAdmissionsCount(0);
+        setPatientType(null);
+        setLoadReportId(null);
+        setAvailableEncounters({ ipd: null, opd: null });
+        router.push(`/${params.hospitalId}/frontdesk/transaction-reports`);
+    }, [patientId, params.hospitalId, router]);
+
+    const handleSelectPatient = useCallback((selected: any) => {
+        setPatientSearchSource(null);
+        const nextId = String(selected?._id || selected?.user?._id || selected?.id || '').trim();
+        if (!nextId) return;
+
+        // Immediately display selected patient's name/MRN badge in the header without waiting for network calls
+        setPatient(selected);
+        if (nextId !== patientId) {
+            setAdmission(null);
+            setDoctors([]);
+            setAdmis([]);
+            setMeds([]);
+            setServices([]);
+            setDiags([]);
+            setPay([]);
+            setDiscount(0);
+            setTotalAdmissionsCount(0);
+            setPatientType(null);
+            setLoadReportId(null);
+            setAvailableEncounters({ ipd: null, opd: null });
+            setHasActiveAdmission(true);
+            setIsLoadingActive(true);
+        }
+        router.push(`/${params.hospitalId}/frontdesk/transaction-reports?patientId=${nextId}`);
+    }, [patientId, params.hospitalId, router]);
 
     // Persistence: Load from localStorage
     useEffect(() => {
@@ -1421,7 +1479,7 @@ export default function TransactionReportsPage() {
         localStorage.setItem(key, JSON.stringify(data));
     }, [doctors, admissions, meds, services, diags, payments, discount, printConfig, patientId, activeEncounterType]);
 
-    const loadEncounterData = useCallback(async (type: 'IPD' | 'OPD', ipdRecord?: any) => {
+    const loadEncounterData = useCallback(async (type: 'IPD' | 'OPD', ipdRecord?: any, prefetchedReports?: any[]) => {
         if (!patientId) return;
         setIsLoadingActive(true);
         setActiveEncounterType(type);
@@ -1495,7 +1553,7 @@ export default function TransactionReportsPage() {
 
         // --- IPD Encounter Loading ---
 
-        const targetAdmission = ipdRecord || availableEncounters.ipd;
+        const targetAdmission = ipdRecord || availableEncountersRef.current.ipd;
         const admId = targetAdmission?._id || targetAdmission?.admissionId;
 
         // Fetch live admission details and advances so status (Discharged vs Active) and settlement payments are real-time
@@ -1615,9 +1673,11 @@ export default function TransactionReportsPage() {
 
         // Prefer patient's latest saved report over raw data so edited dates and amounts are preserved
         try {
-            const savedList = await helpdeskService.getPatientTransactionReports(patientId);
+            const savedList = Array.isArray(prefetchedReports)
+                ? prefetchedReports
+                : await helpdeskService.getPatientTransactionReports(patientId);
             if (Array.isArray(savedList) && savedList.length > 0) {
-                const r = loadReportId ? (savedList.find((x: any) => x._id === loadReportId) || savedList[0]) : savedList[0];
+                const r = urlLoadReportId ? (savedList.find((x: any) => x._id === urlLoadReportId) || savedList[0]) : savedList[0];
                 setDoctors((r.reportData?.doctors || []).map(normalizeDoctor));
                 setAdmis((r.reportData?.admissions || []).map(normalizeAdmission));
                 setMeds(mergeMedsWithLive((r.reportData?.meds || []).map(normalizeMed)));
@@ -1642,7 +1702,7 @@ export default function TransactionReportsPage() {
         }
 
         if (type === 'IPD') {
-            const targetAdmission = ipdRecord || availableEncounters.ipd;
+            const targetAdmission = ipdRecord || availableEncountersRef.current.ipd;
             if (targetAdmission) setAdmission(targetAdmission);
             try {
                 const admId = targetAdmission?._id || targetAdmission?.admissionId;
@@ -1694,7 +1754,7 @@ export default function TransactionReportsPage() {
                 }
 
                 // Query dedicated DischargeSummary database model for this patient and admission
-                const targetAdm = ipdRecord || availableEncounters.ipd;
+                const targetAdm = ipdRecord || availableEncountersRef.current.ipd;
                 helpdeskService.getDischargeSummary(patientId, targetAdm?._id || targetAdm?.admissionId)
                     .then(res => {
                         if (res?.data && (res.data.dischargeMedications?.length || res.data.finalDiagnosis || res.data.treatmentAndCourse)) {
@@ -1717,75 +1777,86 @@ export default function TransactionReportsPage() {
                 setIsLoadingActive(false);
             }
         }
-    }, [patientId, availableEncounters.ipd]);
+    }, [patientId, urlLoadReportId]);
 
     useEffect(() => {
-        hospitalAdminService.getHospital().then(res => setHospital(res?.hospital)).catch(() => { });
+        if (!patientId) return;
 
-        if (patientId) {
-            setLoadReportId(searchParams?.get('loadReport') || null);
-            setIsLoadingActive(true);
-            setHasActiveAdmission(true);
+        let cancelled = false;
+        setIsLoadingActive(true);
+        setHasActiveAdmission(true);
 
-            helpdeskService.getPatientById(patientId)
-                .then(res => setPatient(res))
-                .catch(err => {
-                    console.error("Failed to fetch patient:", err);
-                    toast.error("Could not load patient details");
-                });
+        Promise.allSettled([
+            helpdeskService.getPatientById(patientId),
+            helpdeskService.getPatientIPDAdmissions(patientId),
+            helpdeskService.getPatientVisitHistory(patientId),
+            helpdeskService.getPatientTransactionReports(patientId),
+        ]).then(([patRes, ipdRes, opdRes, repRes]) => {
+            if (cancelled) return;
 
-            Promise.allSettled([
-                helpdeskService.getPatientIPDAdmissions(patientId),
-                helpdeskService.getPatientVisitHistory(patientId)
-            ]).then(([ipdRes, opdRes]) => {
-                const ipds = ipdRes.status === 'fulfilled' ? (ipdRes.value?.admissions || (Array.isArray(ipdRes.value) ? ipdRes.value : [])) : [];
-                const opds = opdRes.status === 'fulfilled' ? (opdRes.value?.data || (Array.isArray(opdRes.value) ? opdRes.value : [])) : [];
+            if (patRes.status === 'fulfilled' && patRes.value) {
+                setPatient((prev: any) => ({ ...(prev || {}), ...patRes.value }));
+            } else if (patRes.status === 'rejected') {
+                console.error("Failed to fetch patient:", patRes.reason);
+                toast.error("Could not load patient details");
+            }
 
-                setTotalAdmissionsCount(ipds.length + opds.length);
+            const ipds = ipdRes.status === 'fulfilled' ? (ipdRes.value?.admissions || (Array.isArray(ipdRes.value) ? ipdRes.value : [])) : [];
+            const opds = opdRes.status === 'fulfilled' ? (opdRes.value?.data || (Array.isArray(opdRes.value) ? opdRes.value : [])) : [];
+            const prefetchedReports = repRes.status === 'fulfilled' && Array.isArray(repRes.value) ? repRes.value : undefined;
+            if (prefetchedReports) {
+                setSavedReports(prefetchedReports);
+            }
 
-                let latestIPD: any = null;
-                if (ipds.length > 0) {
-                    latestIPD = ipds.sort((a: any, b: any) => {
-                        const dateB = b.createdAt ? new Date(b.createdAt).getTime() : new Date(b.admissionDate).getTime();
-                        const dateA = a.createdAt ? new Date(a.createdAt).getTime() : new Date(a.admissionDate).getTime();
-                        return dateB - dateA;
-                    })[0];
-                }
+            setTotalAdmissionsCount(ipds.length + opds.length);
 
-                let latestOPD: any = null;
-                if (opds.length > 0) {
-                    latestOPD = opds.sort((a: any, b: any) => {
-                        const dateB = b.date ? new Date(b.date).getTime() : (b.createdAt ? new Date(b.createdAt).getTime() : 0);
-                        const dateA = a.date ? new Date(a.date).getTime() : (a.createdAt ? new Date(a.createdAt).getTime() : 0);
-                        return dateB - dateA;
-                    })[0];
-                }
+            let latestIPD: any = null;
+            if (ipds.length > 0) {
+                latestIPD = ipds.sort((a: any, b: any) => {
+                    const dateB = b.createdAt ? new Date(b.createdAt).getTime() : new Date(b.admissionDate).getTime();
+                    const dateA = a.createdAt ? new Date(a.createdAt).getTime() : new Date(a.admissionDate).getTime();
+                    return dateB - dateA;
+                })[0];
+            }
 
-                setAvailableEncounters({ ipd: latestIPD, opd: latestOPD });
+            let latestOPD: any = null;
+            if (opds.length > 0) {
+                latestOPD = opds.sort((a: any, b: any) => {
+                    const dateB = b.date ? new Date(b.date).getTime() : (b.createdAt ? new Date(b.createdAt).getTime() : 0);
+                    const dateA = a.date ? new Date(a.date).getTime() : (a.createdAt ? new Date(a.createdAt).getTime() : 0);
+                    return dateB - dateA;
+                })[0];
+            }
+
+            const nextEncounters = { ipd: latestIPD, opd: latestOPD };
+            availableEncountersRef.current = nextEncounters;
+            setAvailableEncounters(nextEncounters);
+            if (latestIPD) {
+                setAdmission((prev: any) => ({
+                    ...(latestIPD || {}),
+                    ...(prev || {}),
+                    status: (/discharged/i.test(latestIPD.status || '')) ? latestIPD.status : (prev?.status || latestIPD.status),
+                    dischargeDate: latestIPD.dischargeDate || prev?.dischargeDate,
+                    dischargeType: latestIPD.dischargeType || prev?.dischargeType || 'Regular',
+                }));
+            }
+
+            if (!urlLoadReportId) {
+                initialLoadedRef.current = patientId;
                 if (latestIPD) {
-                    setAdmission((prev: any) => ({
-                        ...(latestIPD || {}),
-                        ...(prev || {}),
-                        status: (/discharged/i.test(latestIPD.status || '')) ? latestIPD.status : (prev?.status || latestIPD.status),
-                        dischargeDate: latestIPD.dischargeDate || prev?.dischargeDate,
-                        dischargeType: latestIPD.dischargeType || prev?.dischargeType || 'Regular',
-                    }));
-                }
-
-                if (!loadReportId) {
-                    if (latestIPD) {
-                        // Patient is admitted in IPD -> Load IPD only
-                        loadEncounterData('IPD', latestIPD);
-                    } else {
-                        // Patient is OPD -> Load latest OPD only
-                        loadEncounterData('OPD');
-                    }
+                    loadEncounterData('IPD', latestIPD, prefetchedReports);
                 } else {
-                    setIsLoadingActive(false);
+                    loadEncounterData('OPD', undefined, prefetchedReports);
                 }
-            });
-        }
-    }, [patientId, loadReportId, loadEncounterData]);
+            } else {
+                setIsLoadingActive(false);
+            }
+        });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [patientId, urlLoadReportId, loadEncounterData]);
 
     const fetchHistory = useCallback((shouldPopulateForm: boolean = false) => {
         if (!patientId) return;
@@ -1882,30 +1953,28 @@ export default function TransactionReportsPage() {
                             if (r.reportData?.templateFormat) setTemplateFormat(r.reportData.templateFormat);
                             else if (r.templateFormat) setTemplateFormat(r.templateFormat);
                         }
-                    } else if (loadReportId) {
+                    } else if (urlLoadReportId) {
                         setLoadReportId(null);
-                        const fallbackAdm = availableEncounters.ipd;
+                        const fallbackAdm = availableEncountersRef.current.ipd;
                         if (fallbackAdm) {
                             loadEncounterData('IPD', fallbackAdm);
-                        } else if (availableEncounters.opd) {
+                        } else if (availableEncountersRef.current.opd) {
                             loadEncounterData('OPD');
                         }
                     }
                 }
             })
             .catch(err => console.error("Failed to fetch history:", err));
-    }, [patientId, loadReportId, formatParam]);
+    }, [patientId, urlLoadReportId, formatParam, loadEncounterData]);
 
     const initialLoadedRef = useRef<string | null>(null);
     useEffect(() => {
         if (!patientId) return;
-        if (initialLoadedRef.current !== patientId) {
-            initialLoadedRef.current = patientId;
+        if (urlLoadReportId && initialLoadedRef.current !== `${patientId}:${urlLoadReportId}`) {
+            initialLoadedRef.current = `${patientId}:${urlLoadReportId}`;
             fetchHistory(true);
-        } else {
-            fetchHistory(false);
         }
-    }, [patientId, fetchHistory]);
+    }, [patientId, urlLoadReportId, fetchHistory]);
 
     const totDoc = doctors.reduce((s, r) => s + (r.amount != null ? r.amount : r.rate * r.visits), 0);
     const totAdm = admissions.reduce((s, r) => s + (r.amount != null ? r.amount : (r.rate * (typeof r.days === 'number' ? r.days : 1))), 0);
@@ -2645,52 +2714,23 @@ export default function TransactionReportsPage() {
                     <div className="flex items-center gap-1.5">
                         <div className="relative shrink-0">
                             <button
-                                onClick={() => setShowPatientSearch(!showPatientSearch)}
+                                onClick={() => setPatientSearchSource(prev => prev === 'mobile' ? null : 'mobile')}
                                 className="h-7 px-2.5 bg-indigo-600 text-white font-bold text-[10px] rounded-lg hover:bg-indigo-700 transition-all flex items-center gap-1 cursor-pointer shadow-xs"
                             >
                                 <UserCheck className="w-3.5 h-3.5" />
                                 <span>{patient ? "Change" : "Select"} Patient</span>
                             </button>
-                            {showPatientSearch && (
+                            {patientSearchSource === 'mobile' && (
                                 <PatientSearchDropdown
-                                    onSelect={(p: any) => {
-                                        setShowPatientSearch(false);
-                                        router.push(`/${params.hospitalId}/frontdesk/transaction-reports?patientId=${p._id}`);
-                                    }}
-                                    onCancel={() => setShowPatientSearch(false)}
+                                    onSelect={handleSelectPatient}
+                                    onCancel={() => setPatientSearchSource(null)}
                                 />
                             )}
                         </div>
 
                         {patientId && (
                             <button
-                                onClick={() => {
-                                    if (patientId) {
-                                        try {
-                                            localStorage.removeItem(`txn_report_${patientId}`);
-                                            localStorage.removeItem(`txn_report_${patientId}_OPD`);
-                                            localStorage.removeItem(`discharge_draft_${patientId}`);
-                                            localStorage.removeItem(`discharge_data_${patientId}`);
-                                        } catch (e) {}
-                                    }
-                                    try {
-                                        localStorage.removeItem('txn_report_draft');
-                                        localStorage.removeItem('txn_report_draft_OPD');
-                                    } catch (e) {}
-                                    setPatient(null);
-                                    setAdmission(null);
-                                    setDoctors([]);
-                                    setAdmis([]);
-                                    setMeds([]);
-                                    setServices([]);
-                                    setDiags([]);
-                                    setPay([]);
-                                    setDiscount(0);
-                                    setTotalAdmissionsCount(0);
-                                    setPatientType(null);
-                                    setLoadReportId(null);
-                                    router.push(`/${params.hospitalId}/frontdesk/transaction-reports`);
-                                }}
+                                onClick={handleClearPatient}
                                 className="h-7 px-2.5 bg-white text-rose-600 font-bold text-[10px] rounded-lg border border-rose-200 hover:bg-rose-50 transition-all flex items-center gap-1 shrink-0 cursor-pointer shadow-xs"
                             >
                                 <RefreshCw className="w-3 h-3" />
@@ -2943,33 +2983,7 @@ export default function TransactionReportsPage() {
                     <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
                         {patientId && (
                             <button
-                                onClick={() => {
-                                    if (patientId) {
-                                        try {
-                                            localStorage.removeItem(`txn_report_${patientId}`);
-                                            localStorage.removeItem(`txn_report_${patientId}_OPD`);
-                                            localStorage.removeItem(`discharge_draft_${patientId}`);
-                                            localStorage.removeItem(`discharge_data_${patientId}`);
-                                        } catch (e) {}
-                                    }
-                                    try {
-                                        localStorage.removeItem('txn_report_draft');
-                                        localStorage.removeItem('txn_report_draft_OPD');
-                                    } catch (e) {}
-                                    setPatient(null);
-                                    setAdmission(null);
-                                    setDoctors([]);
-                                    setAdmis([]);
-                                    setMeds([]);
-                                    setServices([]);
-                                    setDiags([]);
-                                    setPay([]);
-                                    setDiscount(0);
-                                    setTotalAdmissionsCount(0);
-                                    setPatientType(null);
-                                    setLoadReportId(null);
-                                    router.push(`/${params.hospitalId}/frontdesk/transaction-reports`);
-                                }}
+                                onClick={handleClearPatient}
                                 className="h-7 px-2.5 bg-white text-rose-600 font-bold text-[9px] sm:text-xs rounded-lg border border-rose-200 hover:bg-rose-50 transition-all flex items-center gap-1 shrink-0 cursor-pointer shadow-2xs"
                             >
                                 <RefreshCw className="w-3 h-3" />
@@ -2978,20 +2992,17 @@ export default function TransactionReportsPage() {
                         )}
                         <div className="relative shrink-0">
                             <button
-                                onClick={() => setShowPatientSearch(!showPatientSearch)}
+                                onClick={() => setPatientSearchSource(prev => prev === 'desktop' ? null : 'desktop')}
                                 className="h-7 px-2.5 bg-white text-indigo-600 font-bold text-[9px] sm:text-xs rounded-lg border border-indigo-200 hover:bg-indigo-50 transition-all flex items-center gap-1 cursor-pointer shadow-2xs"
                             >
                                 <UserCheck className="w-3 h-3" />
                                 <span>{patient ? "Change" : "Select"}</span>
                                 <span className="hidden sm:inline">Patient</span>
                             </button>
-                            {showPatientSearch && (
+                            {patientSearchSource === 'desktop' && (
                                 <PatientSearchDropdown
-                                    onSelect={(p: any) => {
-                                        setShowPatientSearch(false);
-                                        router.push(`/${params.hospitalId}/frontdesk/transaction-reports?patientId=${p._id}`);
-                                    }}
-                                    onCancel={() => setShowPatientSearch(false)}
+                                    onSelect={handleSelectPatient}
+                                    onCancel={() => setPatientSearchSource(null)}
                                 />
                             )}
                         </div>

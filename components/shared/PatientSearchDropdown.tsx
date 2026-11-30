@@ -13,7 +13,15 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
     return debounced;
 }
 
-export default function PatientSearchDropdown({ onSelect, onCancel }: { onSelect: (patient: any) => void, onCancel?: () => void }) {
+export default function PatientSearchDropdown({
+    onSelect,
+    onCancel,
+    align = "left",
+}: {
+    onSelect: (patient: any) => void;
+    onCancel?: () => void;
+    align?: "left" | "right";
+}) {
     const [searchTerm, setSearchTerm] = useState("");
     const debouncedSearch = useDebouncedValue(searchTerm, 300);
     const { data: patientsRaw, isLoading } = useHelpdeskPatients(debouncedSearch, 1, 50, undefined, undefined, true);
@@ -21,7 +29,10 @@ export default function PatientSearchDropdown({ onSelect, onCancel }: { onSelect
 
     React.useEffect(() => {
         const handleClickOutside = (event: MouseEvent) => {
-            if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+            const el = dropdownRef.current;
+            // Ignore hidden instances (e.g. responsive mobile/desktop duplicate wrappers)
+            if (!el || el.getClientRects().length === 0) return;
+            if (!el.contains(event.target as Node)) {
                 onCancel?.();
             }
         };
@@ -45,8 +56,10 @@ export default function PatientSearchDropdown({ onSelect, onCancel }: { onSelect
         return raw.data || [];
     }, [patientsRaw]);
 
+    const alignClass = align === "right" ? "right-0" : "left-0";
+
     return (
-        <div ref={dropdownRef} className="absolute top-full left-0 sm:left-auto sm:right-0 mt-2 w-72 sm:w-80 bg-white rounded-xl shadow-2xl border border-slate-200 z-[9999] overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+        <div ref={dropdownRef} className={`absolute top-full ${alignClass} mt-2 w-72 sm:w-80 bg-white rounded-xl shadow-2xl border border-slate-200 z-[9999] overflow-hidden animate-in fade-in zoom-in-95 duration-200`}>
             <div className="p-3 border-b border-slate-100 flex items-center justify-between">
                 <div className="relative flex-1 mr-2">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -60,7 +73,7 @@ export default function PatientSearchDropdown({ onSelect, onCancel }: { onSelect
                     />
                 </div>
                 {onCancel && (
-                    <button onClick={onCancel} className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg">
+                    <button type="button" onClick={onCancel} className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg">
                         <X className="w-4 h-4" />
                     </button>
                 )}
@@ -80,8 +93,10 @@ export default function PatientSearchDropdown({ onSelect, onCancel }: { onSelect
                         return (
                             <button
                                 key={pId}
+                                type="button"
+                                onMouseDown={(e) => e.stopPropagation()}
                                 onClick={() => onSelect({ ...p, _id: pId, name, mrn, mobile })}
-                                className="w-full text-left p-2 hover:bg-indigo-50 rounded-lg transition-colors group flex items-start gap-3"
+                                className="w-full text-left p-2 hover:bg-indigo-50 rounded-lg transition-colors group flex items-start gap-3 cursor-pointer"
                             >
                                 <div className="w-8 h-8 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center shrink-0 group-hover:bg-indigo-100 group-hover:text-indigo-600">
                                     <User className="w-4 h-4" />
