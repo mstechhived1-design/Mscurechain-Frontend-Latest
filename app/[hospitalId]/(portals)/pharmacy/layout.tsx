@@ -29,6 +29,7 @@ import {
     ArrowLeftRight,
     ShieldCheck,
     Pill,
+    TrendingUp,
 } from "lucide-react";
 import { useParams } from "next/navigation";
 
@@ -51,7 +52,12 @@ const PharmacyLayout = ({ children }: { children: React.ReactNode }) => {
 
     useRealtime(['pharmacy', 'inventory', 'billing', 'patients', 'system']);
 
-    const isPharma = user?.role === 'pharma-owner' || user?.role === 'pharmacy' || user?.role === 'hospital-admin';
+    const isPharma =
+        user?.role === 'pharma-owner' ||
+        user?.role === 'pharmacy' ||
+        user?.role === 'pharma' ||
+        user?.role === 'pharmacist' ||
+        user?.role === 'hospital-admin';
     const isLoginPage = pathname?.includes('/pharmacy/login');
 
     const { data: activeOrdersCountData } = useQuery<{ count: number }>({
@@ -157,6 +163,7 @@ const PharmacyLayout = ({ children }: { children: React.ReactNode }) => {
         { icon: Pill, label: "Products", path: "/pharmacy/products" },
         { icon: Users, label: "Suppliers", path: "/pharmacy/suppliers" },
         { icon: BarChart3, label: "EOD Sales Report", path: "/pharmacy/eod-sales" },
+        { icon: TrendingUp, label: "Pharma Revenue", path: "/pharmacy/pharma-revenue" },
     ];
 
     const pharmacyUser = {
@@ -209,9 +216,9 @@ const PharmacyLayout = ({ children }: { children: React.ReactNode }) => {
                     />
                 </div>
 
-                <main className="flex-1 p-2 md:p-6 overflow-y-auto print:overflow-visible print:p-0 relative">
+                <main className={`flex-1 ${pathname?.includes('pharma-revenue') ? 'p-1 sm:p-2 md:p-3' : 'p-2 md:p-6'} overflow-y-auto print:overflow-visible print:p-0 relative`}>
                     <ProgressBar isPending={isPending} color="teal" />
-                    <div className="max-w-[1600px] mx-auto w-full">
+                    <div className={pathname?.includes('pharma-revenue') ? 'w-full' : 'max-w-[1600px] mx-auto w-full'}>
                         <React.Fragment>
                             {children}
                         </React.Fragment>

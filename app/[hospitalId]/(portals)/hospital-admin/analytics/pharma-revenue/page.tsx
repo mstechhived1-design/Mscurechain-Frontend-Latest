@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import {
@@ -38,10 +38,12 @@ import ExcelJS from 'exceljs';
 
 export default function DoctorPharmaRevenuePage() {
   const params = useParams();
+  const pathname = usePathname() as string;
   const router = useRouter();
   const searchParams = useSearchParams();
 
   const hospitalId = (params?.hospitalId as string) || '';
+  const isPharmacyPortal = /\/pharmacy(\/|$)/.test(pathname || '');
   const initialDoctorId = searchParams?.get('doctorId') || 'all';
   const initialRange = searchParams?.get('range') || '30d';
   const initialStartDate = searchParams?.get('startDate') || '';
@@ -394,9 +396,9 @@ export default function DoctorPharmaRevenuePage() {
         {/* Left: Back button + Title */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
           <Link
-            href={`/${hospitalId}/hospital-admin/analytics`}
+            href={isPharmacyPortal ? `/${hospitalId}/pharmacy/dashboard` : `/${hospitalId}/hospital-admin/analytics`}
             className="p-1.5 sm:p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg transition-colors shrink-0"
-            title="Back to Analytics"
+            title={isPharmacyPortal ? 'Back to Dashboard' : 'Back to Analytics'}
           >
             <ArrowLeft size={16} />
           </Link>
