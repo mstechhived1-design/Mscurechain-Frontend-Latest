@@ -23,7 +23,7 @@ const InvoicePreviewPage = () => {
     const [bill, setBill] = useState<PharmacyBill | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const componentRef = useRef<HTMLDivElement>(null);
-    const { printWithHeader, setPrintWithHeader, showHonorificInReceipts, setShowHonorificInReceipts } = usePrintStore();
+    const { printWithHeader, setPrintWithHeader, showHonorificInReceipts, setShowHonorificInReceipts, showDiscountMeta, setShowDiscountMeta } = usePrintStore();
 
     const invoiceId = params?.id as string;
 
@@ -218,6 +218,28 @@ Thank you for choosing ${hospName}. Stay Healthy.`;
                                 />
                                 <span>Show Title ({showHonorificInReceipts ? 'ON' : 'OFF'})</span>
                             </label>
+
+                            {((bill.paymentSummary?.discount || 0) > 0 || Boolean(bill.paymentSummary?.discountName || bill.paymentSummary?.discountReason || (bill as any)?.discountName || (bill as any)?.discountReason)) && (
+                                <button
+                                    type="button"
+                                    onClick={() => setShowDiscountMeta(!showDiscountMeta)}
+                                    title={showDiscountMeta ? 'Hide Discount Name & Reason in invoice' : 'Show Discount Name & Reason in invoice'}
+                                    className={`w-full flex items-center justify-between px-3 py-3 rounded-xl border text-xs font-bold uppercase tracking-wider transition-all select-none ${
+                                        showDiscountMeta
+                                            ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100 dark:bg-amber-950/30 dark:border-amber-700 dark:text-amber-300'
+                                            : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100 dark:bg-gray-700/50 dark:border-gray-600 dark:text-gray-400'
+                                    }`}
+                                >
+                                    <span>Discount Info ({showDiscountMeta ? 'ON' : 'OFF'})</span>
+                                    <span className={`w-7 h-4 rounded-full relative inline-flex items-center transition-colors ${
+                                        showDiscountMeta ? 'bg-amber-500' : 'bg-slate-300'
+                                    }`}>
+                                        <span className={`absolute w-3 h-3 bg-white rounded-full shadow transition-transform ${
+                                            showDiscountMeta ? 'translate-x-3.5' : 'translate-x-0.5'
+                                        }`} />
+                                    </span>
+                                </button>
+                            )}
 
                             <WhatsAppSendButton
                                 hospitalId={hospitalId}

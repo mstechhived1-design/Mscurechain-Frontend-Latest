@@ -11,6 +11,7 @@ import { Tag, AlertCircle, Info, Lock, Wallet, Plus, X, IndianRupee } from 'luci
 import ClinicalReceipt from '@/components/helpdesk/ClinicalReceipt';
 import { format } from 'date-fns';
 import { formatPatientNameWithPrefix } from '@/lib/utils/name-utils';
+import { formatDiscountMetaText } from '@/lib/utils/discount-utils';
 
 export function DischargeBillingProcess() {
     const router = useRouter();
@@ -39,6 +40,8 @@ export function DischargeBillingProcess() {
         bedChargesTotal: 0,
         extraChargesTotal: 0,
         discountAmount: 0,
+        discountName: '',
+        discountReason: '',
     });
 
     const [showPaymentModal, setShowPaymentModal] = useState(false);
@@ -95,7 +98,9 @@ export function DischargeBillingProcess() {
                         allergyHistory: data.allergyHistory || data.vitals?.sugar || '',
                         bedChargesTotal: summary.bedCharges?.total || 0,
                         extraChargesTotal: summary.extraCharges?.total || 0,
-                        discountAmount: summary.financials?.discount || 0
+                        discountAmount: summary.financials?.discount || 0,
+                        discountName: summary.financials?.discountName || summary.financials?.discountDetails?.name || data.discountName || '',
+                        discountReason: summary.financials?.discountReason || summary.financials?.discountDetails?.reason || data.discountReason || '',
                     });
                 } else if (data.vitals) {
                     // Pre-fill existing billing data if any (legacy path)
@@ -195,6 +200,10 @@ export function DischargeBillingProcess() {
                 remainingPaid: Math.round(billingData.settlementPaid),
                 totalPaidAmount: Math.round(billingData.advanceAmount + billingData.settlementPaid),
                 totalBillAmount: Math.round(billingData.totalBillAmount),
+                discount: Math.round(billingData.discountAmount || 0),
+                discountAmount: Math.round(billingData.discountAmount || 0),
+                discountName: billingData.discountName || '',
+                discountReason: billingData.discountReason || '',
                 balance: Math.round(billingData.balanceDue),
                 mode: billingData.paymentMode,
                 status: 'PAID'
@@ -202,14 +211,20 @@ export function DischargeBillingProcess() {
         });
     };
 
-    const handleConfirmDischarge = async () => {
+    const handleConfirmDischarge = async (overrideMeta?: { discount?: number; discountName?: string; discountReason?: string }) => {
         if (!admissionId) return;
 
         setLoading(true);
         try {
+            const effectiveDiscount = overrideMeta?.discount !== undefined ? Number(overrideMeta.discount) : Number(billingData.discountAmount || 0);
+            const effectiveDiscountName = overrideMeta?.discountName !== undefined ? overrideMeta.discountName : billingData.discountName;
+            const effectiveDiscountReason = overrideMeta?.discountReason !== undefined ? overrideMeta.discountReason : billingData.discountReason;
             const payload = {
                 ...recordData,
                 ...billingData,
+                discountAmount: effectiveDiscount,
+                discountName: effectiveDiscount > 0 ? effectiveDiscountName : undefined,
+                discountReason: effectiveDiscount > 0 ? effectiveDiscountReason : undefined,
                 dischargeType: recordData.dischargeType || '',
                 totalPaidAmount: Math.round(billingData.advanceAmount + (billingData.settlementPaid || 0)),
                 remainingAmount: Math.round(billingData.settlementPaid || 0),
@@ -732,7 +747,12 @@ export function DischargeBillingProcess() {
                                             <div className="w-8 h-8 bg-emerald-50 text-emerald-600 rounded-lg flex items-center justify-center"><Tag size={14} /></div>
                                             <div>
                                                 <p className="text-[9px] font-black uppercase leading-none">Discount Details</p>
-                                                <p className="text-[7px] font-bold opacity-60 mt-1 uppercase tracking-tight">Admin Adjustment</p>
+                                                <p className="text-[8px] font-bold text-emerald-900 mt-1 uppercase tracking-tight whitespace-pre-line">
+                                                    {formatDiscountMetaText(
+                                                        billSummary.financials?.discountName || billSummary.financials?.discountDetails?.name || billingData.discountName,
+                                                        billSummary.financials?.discountReason || billSummary.financials?.discountDetails?.reason || billingData.discountReason
+                                                    ) || 'Admin Adjustment'}
+                                                </p>
                                             </div>
                                         </div>
                                         <p className="text-xs font-black">- ₹{Math.round(billSummary.financials.discount).toLocaleString()}</p>

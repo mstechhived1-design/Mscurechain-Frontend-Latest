@@ -11,6 +11,7 @@ import {
 } from "@/lib/print-utils";
 import { generateDischargeSummaryHTML } from "@/lib/utils/print-discharge-summary";
 import { generateTransactionReportHTML } from "@/lib/utils/print-transaction-report";
+import { formatDiscountMetaHtml } from "@/lib/utils/discount-utils";
 
 function buildReceiptHeaderHtml(hospital: any): string {
   const name = hospital.name || "";
@@ -390,6 +391,12 @@ export async function POST(req: NextRequest) {
       );
 
       const discountAmount = Number(data.discount || payment.discount || 0);
+      const labDiscountMetaHtml = discountAmount > 0
+        ? formatDiscountMetaHtml(
+            data.discountName || payment.discountName || data.discountDetails?.name,
+            data.discountReason || payment.discountReason || data.discountDetails?.reason
+          )
+        : "";
       const paidAmount = Number(data.paidAmount ?? payment.amount ?? totalAmount);
       const balanceAmount = Number(data.balance ?? (totalAmount - discountAmount - paidAmount > 0 ? totalAmount - discountAmount - paidAmount : 0));
       const paymentMode = data.paymentMode || payment.mode || data.paymentMethod || "Cash";
@@ -595,9 +602,18 @@ export async function POST(req: NextRequest) {
           <td style="width: 50%; vertical-align: top; padding: 0;">
             <table style="width: 100%; border: 1px solid #000000; border-collapse: collapse; font-size: 11px;">
               <tr>
-                <td style="padding: 6px 10px; font-weight: 700; color: #000000; border-bottom: 1px solid #000000;">Total Amount:</td>
+                <td style="padding: 6px 10px; font-weight: 700; color: #000000; border-bottom: 1px solid #000000;">${discountAmount > 0 ? "Subtotal:" : "Total Amount:"}</td>
                 <td style="padding: 6px 10px; text-align: right; font-weight: 700; border-bottom: 1px solid #000000;">₹${totalAmount.toFixed(2)}</td>
               </tr>
+              ${discountAmount > 0 ? `
+              <tr>
+                <td style="padding: 6px 10px; font-weight: 700; color: #000000; border-bottom: 1px solid #000000;">Discount:${labDiscountMetaHtml ? `<div style="font-size: 9.5px; font-weight: 700; color: #000000; margin-top: 2px;">${labDiscountMetaHtml}</div>` : ""}</td>
+                <td style="padding: 6px 10px; text-align: right; border-bottom: 1px solid #000000;">- ₹${discountAmount.toFixed(2)}</td>
+              </tr>
+              <tr>
+                <td style="padding: 6px 10px; font-weight: 700; color: #000000; border-bottom: 1px solid #000000;">Net Payable:</td>
+                <td style="padding: 6px 10px; text-align: right; font-weight: 700; border-bottom: 1px solid #000000;">₹${Math.max(0, totalAmount - discountAmount).toFixed(2)}</td>
+              </tr>` : ""}
               <tr style="background-color: #e5e7eb;">
                 <td style="padding: 6px 10px; font-weight: 700; color: #000000;">Balance Due:</td>
                 <td style="padding: 6px 10px; text-align: right; font-weight: 700; color: #000000;">₹${balanceAmount.toFixed(2)}</td>
@@ -764,6 +780,12 @@ export async function POST(req: NextRequest) {
         data.paymentSummary?.discount ??
         data.discountTotal ??
         items.reduce((sum, it) => sum + (Number(it.discountValue || it.discount || 0) || 0), 0);
+      const pharmaDiscountMetaHtml = totalDiscount > 0
+        ? formatDiscountMetaHtml(
+            data.paymentSummary?.discountName || data.discountName,
+            data.paymentSummary?.discountReason || data.discountReason
+          )
+        : "";
 
       const netPayable =
         data.paymentSummary?.grandTotal ??
@@ -967,6 +989,7 @@ export async function POST(req: NextRequest) {
             <span>Discount:</span>
             <span style="color: ${textMain}; font-weight: 700;">-₹${totalDiscount.toFixed(2)}</span>
           </div>
+          ${pharmaDiscountMetaHtml ? `<div style="font-size: 9.5px; color: ${textMain}; font-weight: 700; text-align: right; padding-bottom: 2px;">${pharmaDiscountMetaHtml}</div>` : ""}
           <div style="display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; color: ${textMuted}; padding: 1px 0;">
             <span>Base Price (Excl. GST):</span>
             <span style="color: ${textMain}; font-weight: 700;">₹${taxableAmount.toFixed(2)}</span>
@@ -1091,8 +1114,10 @@ export async function POST(req: NextRequest) {
       const totalPaid = (t as any).totalPaid ?? (t as any).paidAmt ?? data.totalPaidAmount ?? data.paidAmount ?? data.advanceAmount ?? 0;
       const balance = (t as any).balance ?? (grandTotal - totalPaid);
       const discount = (t as any).discount ?? data.discountAmount ?? 0;
+      const discountName = (t as any).discountName ?? data.discountName ?? "";
+      const discountReason = (t as any).discountReason ?? data.discountReason ?? "";
 
-      const resolvedTotals = { grandTotal, totalPaid, balance, discount };
+      const resolvedTotals = { grandTotal, totalPaid, balance, discount, discountName, discountReason };
 
       // printConfig — show everything
       const printConfig = { consultations: true, investigations: true, wards: true, radiology: true, services: true, pharmacy: true, receipts: true };

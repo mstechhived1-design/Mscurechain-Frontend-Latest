@@ -15,6 +15,8 @@ import toast from 'react-hot-toast';
 import { generateAddBillsReceiptHtml, computeAgeFromDob, printHtmlContent } from '@/lib/print-utils';
 import { useAuthStore } from '@/stores/authStore';
 import { formatPatientNameWithPrefix, formatPatientDisplayName } from '@/lib/utils/name-utils';
+import { DiscountMetaFields, useDiscountMeta } from '@/components/shared/DiscountMetaFields';
+import { validateDiscountMeta } from '@/lib/utils/discount-utils';
 import { usePrintStore } from '@/stores/printStore';
 import type { LabTest } from '@/lib/integrations/services/lab.service';
 import { WhatsAppSendButton, READ_MORE, WA_DIVIDER } from '@/components/WhatsApp/WhatsAppSendButton';
@@ -112,13 +114,20 @@ export default function AddBillsPage() {
     const [submitting, setSubmitting] = useState(false);
     const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'upi' | 'mixed' | 'due'>('cash');
     const [mixedDetails, setMixedDetails] = useState({ cash: 0, card: 0, upi: 0 });
+    const { user } = useAuthStore();
     const [discountType, setDiscountType] = useState<'flat' | 'percent'>('flat');
     const [discountValue, setDiscountValue] = useState<string>('');
-    const [discountReason, setDiscountReason] = useState<string>('');
+    const {
+        discountName,
+        setDiscountName,
+        discountReason,
+        setDiscountReason,
+        resetDiscountMeta,
+    } = useDiscountMeta(user?.name);
 
     // ── Print Preview ──
     const [showPrintModal, setShowPrintModal] = useState(false);
-    const { printWithHeader, setPrintWithHeader } = usePrintStore();
+    const { printWithHeader, setPrintWithHeader, showDiscountMeta, setShowDiscountMeta } = usePrintStore();
     const [previewHtml, setPreviewHtml] = useState("");
 
     // ── Doctors ──
@@ -530,6 +539,12 @@ export default function AddBillsPage() {
         if (!selectedPatient) { toast.error('Select a patient first'); return; }
         if (billItems.length === 0) { toast.error('Add at least one item'); return; }
 
+        const discountErr = validateDiscountMeta(discountAmount, discountName);
+        if (discountErr) {
+            toast.error(discountErr);
+            return;
+        }
+
         if (paymentMethod === 'mixed') {
             const totalMixed = (mixedDetails.cash || 0) + (mixedDetails.card || 0) + (mixedDetails.upi || 0);
             if (Math.abs(totalMixed - Math.round(totalAmount)) > 2) {
@@ -593,7 +608,8 @@ export default function AddBillsPage() {
                             items: effectiveLabItems.map(i => ({ testName: i.name, amount: i.amount, category: i.category })),
                             subtotal: grossLabAmount,
                             discountAmount: labDiscountAmount,
-                            discountReason: discountReason || undefined,
+                            discountName: labDiscountAmount > 0 ? discountName.trim() : undefined,
+                            discountReason: discountReason.trim() || undefined,
                             totalAmount: netLabAmount,
                             finalAmount: netLabAmount,
                             paymentMode: paymentMethod,
@@ -720,11 +736,16 @@ export default function AddBillsPage() {
         setMixedDetails({ cash: 0, card: 0, upi: 0 });
         setDiscountType('flat');
         setDiscountValue('');
-        setDiscountReason('');
+        resetDiscountMeta();
     };
 
     const handlePrint = async () => {
         if (!selectedPatient || billItems.length === 0) return;
+        const discountErr = validateDiscountMeta(discountAmount, discountName);
+        if (discountErr) {
+            toast.error(discountErr);
+            return;
+        }
 
         try {
             // Fetch actual hospital details for the main header/footer
@@ -758,13 +779,15 @@ export default function AddBillsPage() {
                 payment: {
                     subtotal: subtotal,
                     discountAmount: discountAmount,
+                    discountName: discountAmount > 0 ? discountName.trim() : undefined,
                     discountReason: discountReason,
                     amount: totalAmount,
                     method: paymentMethod,
                     receiptNo: 'EST-' + Math.floor(100000 + Math.random() * 900000),
                     date: new Date()
                 },
-                preparedBy: useAuthStore.getState().user?.name || "System Administrator"
+                preparedBy: useAuthStore.getState().user?.name || "System Administrator",
+                showDiscountMeta,
             });
 
             setPreviewHtml(htmlContent);
@@ -780,7 +803,7 @@ export default function AddBillsPage() {
         if (showPrintModal) {
             handlePrint();
         }
-    }, [printWithHeader]);
+    }, [printWithHeader, showDiscountMeta]);
 
     // ── IPD Charge Categories ──
     const staticIpdCategories = [
@@ -2376,30 +2399,27 @@ export default function AddBillsPage() {
                                         </div>
 
                                         {/* Input Fields */}
-                                        <div className="grid grid-cols-12 gap-2">
-                                            <div className="col-span-5">
-                                                <div className="relative flex items-center">
-                                                    <span className="absolute left-2.5 text-xs font-bold text-slate-400">
-                                                        {discountType === 'flat' ? '₹' : '%'}
-                                                    </span>
-                                                    <input
-                                                        type="number" min={0} onWheel={(e) => e.currentTarget.blur()} onKeyDown={(e) => { if (e.key === '-' || e.key === 'e' || e.key === 'E') e.preventDefault(); }} onFocus={(e) => e.target.select()}
-                                                        placeholder="0"
-                                                        value={discountValue}
-                                                        onChange={e => setDiscountValue(e.target.value)}
-                                                        className="w-full pl-6 pr-2 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
-                                                    />
-                                                </div>
-                                            </div>
-                                            <div className="col-span-7">
+                                        <div className="space-y-2.5">
+                                            <div className="relative flex items-center">
+                                                <span className="absolute left-2.5 text-xs font-bold text-slate-400">
+                                                    {discountType === 'flat' ? '₹' : '%'}
+                                                </span>
                                                 <input
-                                                    type="text"
-                                                    placeholder="Reason (e.g. Staff Concession)"
-                                                    value={discountReason}
-                                                    onChange={e => setDiscountReason(e.target.value)}
-                                                    className="w-full px-3 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold text-slate-900 dark:text-white outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
+                                                    type="number" min={0} onWheel={(e) => e.currentTarget.blur()} onKeyDown={(e) => { if (e.key === '-' || e.key === 'e' || e.key === 'E') e.preventDefault(); }} onFocus={(e) => e.target.select()}
+                                                    placeholder="0"
+                                                    value={discountValue}
+                                                    onChange={e => setDiscountValue(e.target.value)}
+                                                    className="w-full pl-6 pr-2 py-2 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-slate-900 dark:text-white outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
                                                 />
                                             </div>
+                                            <DiscountMetaFields
+                                                discountAmount={discountAmount}
+                                                discountName={discountName}
+                                                onDiscountNameChange={setDiscountName}
+                                                discountReason={discountReason}
+                                                onDiscountReasonChange={setDiscountReason}
+                                                alwaysVisible={true}
+                                            />
                                         </div>
                                     </div>
 
@@ -2552,7 +2572,7 @@ export default function AddBillsPage() {
                             style={{ background: '#f8fafc', width: '100%', maxWidth: 900, height: '90vh', borderRadius: 16, display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)' }}
                         >
                             {/* Modal Header */}
-                            <div style={{ padding: '16px 24px', background: 'white', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <div style={{ padding: '16px 24px', background: 'white', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                                     <div style={{ background: '#e0e7ff', color: '#4f46e5', padding: 8, borderRadius: 8 }}>
                                         <Printer size={20} />
@@ -2562,7 +2582,27 @@ export default function AddBillsPage() {
                                         <p style={{ fontSize: '0.8rem', color: '#64748b', margin: 0 }}>Review bill details before printing</p>
                                     </div>
                                 </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                                    {discountAmount > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowDiscountMeta(!showDiscountMeta)}
+                                            title={showDiscountMeta ? 'Hide Discount Name & Reason on receipt' : 'Show Discount Name & Reason on receipt'}
+                                            style={{
+                                                display: 'flex', alignItems: 'center', gap: 8,
+                                                padding: '8px 14px', borderRadius: 8,
+                                                background: showDiscountMeta ? '#fef3c7' : '#f1f5f9',
+                                                color: showDiscountMeta ? '#92400e' : '#64748b',
+                                                border: `1px solid ${showDiscountMeta ? '#fcd34d' : '#e2e8f0'}`,
+                                                fontWeight: 600, fontSize: '0.85rem', cursor: 'pointer', transition: 'all 0.2s'
+                                            }}
+                                        >
+                                            <div style={{ width: 32, height: 18, background: showDiscountMeta ? '#f59e0b' : '#cbd5e1', borderRadius: 10, position: 'relative', transition: 'all 0.2s' }}>
+                                                <div style={{ width: 14, height: 14, background: 'white', borderRadius: '50%', position: 'absolute', top: 2, left: showDiscountMeta ? 16 : 2, transition: 'all 0.2s' }} />
+                                            </div>
+                                            Discount Info
+                                        </button>
+                                    )}
                                     {/* Toggle Header/Footer */}
                                     <button
                                         onClick={() => setPrintWithHeader(!printWithHeader)}
@@ -2597,6 +2637,7 @@ export default function AddBillsPage() {
                                             <style>
                                                 .no-print { display: none !important; }
                                                 ::-webkit-scrollbar { display: none; }
+                                                ${!showDiscountMeta ? '.discount-meta-block { display: none !important; }' : ''}
                                             </style>
                                             <div id="print-wrapper" style="width:794px; height:1123px; background:white; transform-origin:center; box-shadow:0 10px 25px -5px rgba(0,0,0,0.1); position:relative; overflow:hidden;">
                                         `)

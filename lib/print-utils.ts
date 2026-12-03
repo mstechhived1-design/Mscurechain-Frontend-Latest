@@ -1,6 +1,7 @@
 import { usePrintStore } from '@/stores/printStore';
 import { formatDoctorName, formatPatientNameWithPrefix } from '@/lib/utils/name-utils';
 import { formatFrequency } from '@/lib/frequencyUtils';
+import { formatDiscountMetaHtml } from '@/lib/utils/discount-utils';
 
 /**
  * Safely parses any date string, Date object, or timestamp without throwing or producing Invalid Date.
@@ -988,6 +989,24 @@ export const generateLabReceiptHtml = (data: any) => {
     (testsTotal > 0 && payment.amount && testsTotal > Number(payment.amount) ? testsTotal - Number(payment.amount) : 0) ||
     0
   );
+  const discountName = String(
+    payment.discountName ||
+    appointment.discountName ||
+    data.discountName ||
+    payment.discountDetails?.name ||
+    appointment.discountDetails?.name ||
+    ""
+  ).trim();
+  const discountReason = String(
+    payment.discountReason ||
+    appointment.discountReason ||
+    data.discountReason ||
+    payment.discountDetails?.reason ||
+    appointment.discountDetails?.reason ||
+    ""
+  ).trim();
+  const showDiscountMeta = data?.showDiscountMeta !== undefined ? data.showDiscountMeta : usePrintStore.getState().showDiscountMeta;
+  const labDiscountMetaHtml = showDiscountMeta ? formatDiscountMetaHtml(discountName, discountReason) : "";
   const totalAmount = Number(
     payment.totalBillAmount && payment.totalBillAmount > (payment.amount || 0)
       ? payment.totalBillAmount
@@ -1066,7 +1085,8 @@ export const generateLabReceiptHtml = (data: any) => {
     table { border-collapse: collapse; }
     th, td { box-sizing: border-box; }
     @media print {
-      body { margin: 0; padding: 0; }
+      html, body { height: 100%; min-height: 100%; margin: 0; padding: 0; }
+      .bill-wrapper { min-height: 278mm; display: flex; flex-direction: column; justify-content: space-between; }
       .no-print { display: none !important; }
     }
   </style>
@@ -1218,7 +1238,7 @@ export const generateLabReceiptHtml = (data: any) => {
               </tr>
               ${discountAmount > 0 ? `
               <tr>
-                <td style="padding: 6px 10px; font-weight: 700; color: #000000; border-bottom: 1px solid #000000;">Discount:</td>
+                <td style="padding: 6px 10px; font-weight: 700; color: #000000; border-bottom: 1px solid #000000;">Discount:${labDiscountMetaHtml ? `<div style="font-size: 9.5px; font-weight: 700; color: #000000; margin-top: 2px;">${labDiscountMetaHtml}</div>` : ""}</td>
                 <td style="padding: 6px 10px; text-align: right; border-bottom: 1px solid #000000;">- ₹${discountAmount.toFixed(2)}</td>
               </tr>
               <tr>
@@ -1518,11 +1538,12 @@ export const generateOPDRegistrationSlipHtml = (data: any) => {
         }
         .clinical-workspace {
           flex: 1;
-          min-height: 40px;
+          min-height: 80px;
+          padding-bottom: 16px;
         }
         .footer-wrapper {
           width: 100%;
-          padding: 0 20px;
+          padding: 0 20px 10px 20px;
           box-sizing: border-box;
           margin-top: auto;
           page-break-inside: avoid;
@@ -1556,7 +1577,8 @@ export const generateOPDRegistrationSlipHtml = (data: any) => {
             page-break-inside: avoid !important;
           }
           .clinical-workspace {
-            min-height: 40px !important;
+            min-height: 80px !important;
+            padding-bottom: 100px !important;
             page-break-inside: avoid !important;
           }
           .footer-wrapper {
@@ -1686,6 +1708,11 @@ export const generateOPDRegistrationSlipHtml = (data: any) => {
       if (isDischargeTx) {
         const totalBill = Number(payment.totalBillAmount || payment.grandTotal || (Number(payment.amount || 0) + Number(payment.advanceAmount || 0)));
         const discount = Number(payment.discount || appointment.discount || 0);
+        const showSlipDiscountMeta = data?.showDiscountMeta !== undefined ? data.showDiscountMeta : usePrintStore.getState().showDiscountMeta;
+        const discountMetaHtml = showSlipDiscountMeta ? formatDiscountMetaHtml(
+          payment.discountName || appointment.discountName || data.discountName || payment.discountDetails?.name || appointment.discountDetails?.name,
+          payment.discountReason || appointment.discountReason || data.discountReason || payment.discountDetails?.reason || appointment.discountDetails?.reason
+        ) : "";
         const afterDiscount = Math.max(0, totalBill - discount);
         const advancePaid = Number(payment.advanceAmount || 0);
         let settlementPaid = Number(payment.remainingPaid || payment.settlementAmount || payment.amount || 0);
@@ -1710,6 +1737,7 @@ export const generateOPDRegistrationSlipHtml = (data: any) => {
               <div>
                 <div style="font-size: 8.5px; font-weight: 700; color: #e11d48; text-transform: uppercase;">(-) Discount</div>
                 <div style="font-size: 13px; font-weight: 900; color: #e11d48;">- ₹ ${Math.round(discount).toLocaleString('en-IN')}</div>
+                ${discountMetaHtml ? `<div style="font-size: 8.5px; font-weight: 700; color: #1e293b; margin-top: 1px;">${discountMetaHtml}</div>` : ''}
               </div>` : ''}
               ${advancePaid > 0 ? `
               <div>
@@ -1734,50 +1762,62 @@ export const generateOPDRegistrationSlipHtml = (data: any) => {
               </div>
             </div>`;
       }
+      const discVal = Number(payment.discount || appointment.discount || 0);
+      const showSlipDiscountMeta = data?.showDiscountMeta !== undefined ? data.showDiscountMeta : usePrintStore.getState().showDiscountMeta;
+      const compactMetaHtml = (discVal > 0 && showSlipDiscountMeta) ? formatDiscountMetaHtml(
+        payment.discountName || appointment.discountName || data.discountName || payment.discountDetails?.name || appointment.discountDetails?.name,
+        payment.discountReason || appointment.discountReason || data.discountReason || payment.discountDetails?.reason || appointment.discountDetails?.reason
+      ) : "";
       return `
-          <!-- Compact single row: Token | Fee (if discount) | Discount (if discount) | Paid Amount | Payment Mode -->
-          <div style="grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 4px; padding: 4px 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;">
-            <div style="display: flex; align-items: center; gap: 4px; flex: 1; min-width: 110px;">
-              <span style="font-size: 10px; font-weight: 700; color: #475569; flex-shrink: 0;">${tokenLabel}</span>
-              <span style="color: #475569; font-weight: 700; flex-shrink: 0;">:</span>
-              <span style="font-size: 11px; font-weight: 900; color: #0f766e; background: #f0fdf4; padding: 1px 5px; border-radius: 3px; border: 1px solid #ccfbf1; display: inline-block;"># ${tokenNoDisplay}</span>
+          <!-- Clean non-breaking payment metrics bar + dedicated discount metadata sub-row -->
+          <div style="grid-column: 1 / -1; margin-top: 6px; padding: 6px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;">
+            <div style="display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px;">
+              <div style="display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
+                <span style="font-size: 10px; font-weight: 700; color: #475569;">${tokenLabel}</span>
+                <span style="color: #475569; font-weight: 700;">:</span>
+                <span style="font-size: 11px; font-weight: 900; color: #0f766e; background: #f0fdf4; padding: 1px 6px; border-radius: 3px; border: 1px solid #ccfbf1; white-space: nowrap;"># ${tokenNoDisplay}</span>
+              </div>
+              ${discVal > 0 ? `
+              <div style="display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
+                <span style="font-size: 10px; font-weight: 700; color: #475569;">Fee</span>
+                <span style="color: #475569; font-weight: 700;">:</span>
+                <span style="font-size: 10px; font-weight: 700; color: #334155;">₹ ${Math.round(payment.totalBillAmount || payment.fee || payment.originalAmount || (Number(payment.amount || 0) + discVal)).toLocaleString('en-IN')}</span>
+              </div>
+              <div style="display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
+                <span style="font-size: 10px; font-weight: 700; color: #e11d48;">Discount</span>
+                <span style="color: #e11d48; font-weight: 700;">:</span>
+                <span style="font-size: 10px; font-weight: 800; color: #e11d48;">- ₹ ${Math.round(discVal).toLocaleString('en-IN')}</span>
+              </div>` : ''}
+              <div style="display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
+                <span style="font-size: 10px; font-weight: 700; color: #475569;">Paid Amount</span>
+                <span style="color: #475569; font-weight: 700;">:</span>
+                <span style="font-size: 11px; font-weight: 900; color: #0f766e;">₹ ${Math.round(payment.amount != null ? payment.amount : (payment.paidAmount || 0)).toLocaleString('en-IN')}</span>
+              </div>
+              <div style="display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
+                <span style="font-size: 10px; font-weight: 700; color: #475569;">Payment Mode</span>
+                <span style="color: #475569; font-weight: 700;">:</span>
+                <span style="font-size: 10px; font-weight: 800; color: #1e293b;">${formatReceiptPaymentMode(payment, appointment)}</span>
+              </div>
+              ${(() => {
+            const aptStat = String(appointment.paymentStatus || '').toUpperCase();
+            const payStat = String(payment.status || payment.paymentStatus || '').toUpperCase();
+            const isPaid = aptStat === 'PAID' || payStat === 'PAID' || /PAID|COMPLETED/i.test(aptStat) || /PAID|COMPLETED/i.test(payStat);
+            const statusText = isPaid ? 'PAID' : 'UNPAID';
+            const badgeColor = isPaid ? '#15803d' : '#b91c1c';
+            const badgeBg = isPaid ? '#f0fdf4' : '#fef2f2';
+            const badgeBorder = isPaid ? '#bbf7d0' : '#fecaca';
+            return `
+              <div style="display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
+                <span style="font-size: 10px; font-weight: 700; color: #475569;">Payment Status</span>
+                <span style="color: #475569; font-weight: 700;">:</span>
+                <span style="font-size: 10px; font-weight: 900; color: ${badgeColor}; background: ${badgeBg}; border: 1px solid ${badgeBorder}; padding: 1px 6px; border-radius: 4px; text-transform: uppercase;">${statusText}</span>
+              </div>`;
+          })()}
             </div>
-            ${Number(payment.discount || appointment.discount || 0) > 0 ? `
-            <div style="display: flex; align-items: center; gap: 4px; flex: 1; min-width: 100px;">
-              <span style="font-size: 10px; font-weight: 700; color: #475569; flex-shrink: 0;">Fee</span>
-              <span style="color: #475569; font-weight: 700; flex-shrink: 0;">:</span>
-              <span style="font-size: 10px; font-weight: 700; color: #334155;">₹ ${Math.round(payment.totalBillAmount || payment.fee || payment.originalAmount || (Number(payment.amount || 0) + Number(payment.discount || appointment.discount || 0))).toLocaleString('en-IN')}</span>
-            </div>
-            <div style="display: flex; align-items: center; gap: 4px; flex: 1; min-width: 100px;">
-              <span style="font-size: 10px; font-weight: 700; color: #e11d48; flex-shrink: 0;">Discount</span>
-              <span style="color: #e11d48; font-weight: 700; flex-shrink: 0;">:</span>
-              <span style="font-size: 10px; font-weight: 800; color: #e11d48;">- ₹ ${Math.round(Number(payment.discount || appointment.discount || 0)).toLocaleString('en-IN')}</span>
+            ${compactMetaHtml ? `
+            <div class="discount-meta-block" style="width: 100%; border-top: 1px dashed #cbd5e1; margin-top: 6px; padding-top: 4px; font-size: 9.5px; color: #1e293b; font-weight: 700; line-height: 1.4;">
+              ${compactMetaHtml}
             </div>` : ''}
-            <div style="display: flex; align-items: center; gap: 4px; flex: 1; min-width: 110px;">
-              <span style="font-size: 10px; font-weight: 700; color: #475569; flex-shrink: 0;">Paid Amount</span>
-              <span style="color: #475569; font-weight: 700; flex-shrink: 0;">:</span>
-              <span style="font-size: 11px; font-weight: 900; color: #0f766e;">₹ ${Math.round(payment.amount != null ? payment.amount : (payment.paidAmount || 0)).toLocaleString('en-IN')}</span>
-            </div>
-            <div style="display: flex; align-items: center; gap: 4px; flex: 1; min-width: 110px;">
-              <span style="font-size: 10px; font-weight: 700; color: #475569; flex-shrink: 0;">Payment Mode</span>
-              <span style="color: #475569; font-weight: 700; flex-shrink: 0;">:</span>
-              <span style="font-size: 10px; font-weight: 800; color: #1e293b;">${formatReceiptPaymentMode(payment, appointment)}</span>
-            </div>
-            ${(() => {
-          const aptStat = String(appointment.paymentStatus || '').toUpperCase();
-          const payStat = String(payment.status || payment.paymentStatus || '').toUpperCase();
-          const isPaid = aptStat === 'PAID' || payStat === 'PAID' || /PAID|COMPLETED/i.test(aptStat) || /PAID|COMPLETED/i.test(payStat);
-          const statusText = isPaid ? 'PAID' : 'UNPAID';
-          const badgeColor = isPaid ? '#15803d' : '#b91c1c';
-          const badgeBg = isPaid ? '#f0fdf4' : '#fef2f2';
-          const badgeBorder = isPaid ? '#bbf7d0' : '#fecaca';
-          return `
-            <div style="display: flex; align-items: center; gap: 4px; flex: 1; min-width: 110px;">
-              <span style="font-size: 10px; font-weight: 700; color: #475569; flex-shrink: 0;">Payment Status</span>
-              <span style="color: #475569; font-weight: 700; flex-shrink: 0;">:</span>
-              <span style="font-size: 10px; font-weight: 900; color: ${badgeColor}; background: ${badgeBg}; border: 1px solid ${badgeBorder}; padding: 1px 6px; border-radius: 4px; text-transform: uppercase;">${statusText}</span>
-            </div>`;
-        })()}
           </div>`;
     })()}
 
@@ -1891,6 +1931,11 @@ export const generateClinicalReceiptHtml = (data: any) => {
 
   const totalBill = Number(payment.totalBillAmount || payment.grandTotal || (Number(payment.amount || 0) + Number(payment.advanceAmount || 0)));
   const discount = Number(payment.discount || appointment.discount || 0);
+  const showClinicalDiscountMeta = data?.showDiscountMeta !== undefined ? data.showDiscountMeta : usePrintStore.getState().showDiscountMeta;
+  const clinicalDiscountMetaHtml = showClinicalDiscountMeta ? formatDiscountMetaHtml(
+    payment.discountName || appointment.discountName || data.discountName || payment.discountDetails?.name || appointment.discountDetails?.name,
+    payment.discountReason || appointment.discountReason || data.discountReason || payment.discountDetails?.reason || appointment.discountDetails?.reason
+  ) : "";
   const afterDiscount = Math.max(0, totalBill - discount);
   const advancePaid = Number(payment.advanceAmount || 0);
   let settlementPaid = Number(payment.remainingPaid || payment.settlementAmount || payment.amount || 0);
@@ -2729,7 +2774,7 @@ export const generateClinicalReceiptHtml = (data: any) => {
                         ${discount > 0
         ? `
                         <tr style="color: #e11d48;">
-                          <td style="font-weight: 700;">(-) Discount Applied</td>
+                          <td style="font-weight: 700;">(-) Discount Applied${clinicalDiscountMetaHtml ? `<div style="font-size: 9.5px; font-weight: 700; color: #1e293b; margin-top: 2px;">${clinicalDiscountMetaHtml}</div>` : ''}</td>
                           <td style="text-align: right; font-weight: 800;">- ₹ ${Math.round(discount).toLocaleString('en-IN')}</td>
                         </tr>
                         <tr style="font-weight: 700; background-color: #f8fafc; border-top: 1px solid #e2e8f0;">
@@ -2768,7 +2813,7 @@ export const generateClinicalReceiptHtml = (data: any) => {
                         ${Number(payment.discount || appointment.discount || 0) > 0
           ? `
                         <tr style="color: #e11d48;">
-                          <td style="font-weight: bold;">Discount Applied</td>
+                          <td style="font-weight: bold;">Discount Applied${clinicalDiscountMetaHtml ? `<div style="font-size: 9.5px; font-weight: 700; color: #1e293b; margin-top: 2px;">${clinicalDiscountMetaHtml}</div>` : ''}</td>
                           <td style="text-align: right; font-weight: 800;">- ₹ ${Math.round(Number(payment.discount || appointment.discount || 0)).toLocaleString()}</td>
                         </tr>`
           : ""
@@ -2790,7 +2835,7 @@ export const generateClinicalReceiptHtml = (data: any) => {
                         ${Number(payment.discount || appointment.discount || 0) > 0
           ? `
                         <tr style="color: #e11d48;">
-                          <td style="font-weight: bold;">Discount Applied</td>
+                          <td style="font-weight: bold;">Discount Applied${clinicalDiscountMetaHtml ? `<div style="font-size: 9.5px; font-weight: 700; color: #1e293b; margin-top: 2px;">${clinicalDiscountMetaHtml}</div>` : ''}</td>
                           <td style="text-align: right; font-weight: 800;">- ₹ ${Math.round(Number(payment.discount || appointment.discount || 0)).toLocaleString()}</td>
                         </tr>`
           : ""
@@ -4455,6 +4500,7 @@ export const generateBlankLetterheadHtml = (data: any) => {
 
 export const generateAddBillsReceiptHtml = (data: any) => {
   const { hospital, patient, items, payment, preparedBy, appointment } = data;
+  const showDiscountMeta = data?.showDiscountMeta !== undefined ? Boolean(data.showDiscountMeta) : usePrintStore.getState().showDiscountMeta;
   const formattedPatientName = formatPatientNameWithPrefix(
     patient?.name || patient?.user?.name,
     (appointment && (appointment.appointmentHonorific || appointment.honorific || appointment.patientDetails?.honorific)) || patient?.honorific || patient?.profile?.honorific
@@ -4510,8 +4556,10 @@ export const generateAddBillsReceiptHtml = (data: any) => {
         @media screen {
           .no-print { display: block; margin: 15px auto; text-align: center; }
           .header-wrapper, .footer-wrapper { position: static !important; }
+          #print-wrapper .footer-wrapper { position: absolute !important; bottom: 0 !important; left: 0 !important; right: 0 !important; padding: 0 20px 10px 20px !important; background: white !important; }
           .print-header-spacer, .print-footer-spacer { display: none !important; }
           .receipt-container { padding: 20px; max-width: 800px; margin: 0 auto; }
+          #print-wrapper .receipt-container { padding-bottom: 165px !important; }
         }
         
         .bill-title-row { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 8px; padding: 6px 10px; background-color: #f8fafc; border-radius: 6px; border: 1px solid #e2e8f0; }
@@ -4532,6 +4580,11 @@ export const generateAddBillsReceiptHtml = (data: any) => {
       ${!usePrintStore.getState().printWithHeader ? `
       <style>
         .header-wrapper, .footer-wrapper, .hospital-header, .footer, .signatory-box, .signatory, .print-header, .print-footer, .header, .header-container, .divider-thick, .footer-note, .page-header, .footer-push { visibility: hidden !important; }
+      </style>
+      ` : ''}
+      ${!showDiscountMeta ? `
+      <style>
+        .discount-meta-block { display: none !important; }
       </style>
       ` : ''}
     </head>
@@ -4708,7 +4761,7 @@ export const generateAddBillsReceiptHtml = (data: any) => {
                       </tr>
                       <tr>
                         <td style="color: #059669; font-weight: 700;">
-                          DISCOUNT ${payment.discountReason ? `(${payment.discountReason})` : ''}
+                          DISCOUNT${(payment.discountName || payment.discountReason || payment.discountDetails?.name || payment.discountDetails?.reason || data.discountName || data.discountReason) ? `<div style="font-size: 9.5px; font-weight: 700; color: #1e293b; margin-top: 2px;">${formatDiscountMetaHtml(payment.discountName || payment.discountDetails?.name || data.discountName, payment.discountReason || payment.discountDetails?.reason || data.discountReason)}</div>` : ''}
                         </td>
                         <td style="text-align: right; color: #059669; font-weight: 700;">- ₹ ${Math.round(payment.discountAmount).toLocaleString()}</td>
                       </tr>
@@ -4748,6 +4801,7 @@ export const printHtmlContent = (htmlContent: string) => {
   if (typeof window === 'undefined') return;
 
   try {
+    const showDiscountMeta = usePrintStore.getState().showDiscountMeta;
     let iframe = document.getElementById('msc-universal-print-iframe') as HTMLIFrameElement;
     if (!iframe) {
       iframe = document.createElement('iframe');
@@ -4762,10 +4816,16 @@ export const printHtmlContent = (htmlContent: string) => {
     const doc = iframe.contentWindow?.document || iframe.contentDocument;
     if (doc) {
       doc.open();
-      const sanitizedHtml = htmlContent
+      let sanitizedHtml = htmlContent
         .replace(/onload="[^"]*window\.print\(\)[^"]*"/gi, '')
         .replace(/window\.onload\s*=\s*function\(\)\s*\{[^}]*window\.print\(\);?[^}]*\};?/gi, '')
         .replace(/window\.onafterprint\s*=\s*function\(\)\s*\{[^}]*\};?/gi, '');
+      if (!showDiscountMeta) {
+        const hideStyle = '<style>.discount-meta-block { display: none !important; }</style>';
+        sanitizedHtml = sanitizedHtml.includes('</head>')
+          ? sanitizedHtml.replace('</head>', `${hideStyle}</head>`)
+          : `${hideStyle}${sanitizedHtml}`;
+      }
       doc.write(sanitizedHtml);
       doc.close();
 

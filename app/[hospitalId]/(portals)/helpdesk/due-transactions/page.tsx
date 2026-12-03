@@ -22,6 +22,7 @@ import Link from "next/link";
 import ExcelJS from "exceljs";
 import { saveAs } from "file-saver";
 import { printHtmlContent } from "@/lib/print-utils";
+import { formatDiscountMetaHtml } from "@/lib/utils/discount-utils";
 import { useTransactions } from "@/lib/integrations/hooks";
 import { useDebounce } from "@/hooks/useDebounce";
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -436,7 +437,9 @@ export default function TransactionsPage() {
         const inferredDiscount = (computedTestsTotal > 0 && computedTestsTotal > amount) ? Math.round(computedTestsTotal - amount) : 0;
         const txDiscount = storedDiscount > 0 ? storedDiscount : inferredDiscount;
         const txSubtotal = tx.subtotal || apptData.subtotal || (txDiscount > 0 ? (amount + txDiscount) : amount);
-        const txDiscountReason = tx.discountReason || apptData.discountReason || '';
+        const txDiscountName = tx.discountName || apptData.discountName || tx.discountDetails?.name || apptData.discountDetails?.name || '';
+        const txDiscountReason = tx.discountReason || apptData.discountReason || tx.discountDetails?.reason || apptData.discountDetails?.reason || '';
+        const txDiscountMetaHtml = formatDiscountMetaHtml(txDiscountName, txDiscountReason);
 
         let labTestsHtml = '';
         if (isLab) {
@@ -473,7 +476,13 @@ export default function TransactionsPage() {
                     <div style="margin:15px 0;"><p style="font-size:10px;font-weight:900;color:#64748b;text-transform:uppercase;letter-spacing:1px;margin-bottom:10px;">IPD Financial Breakdown</p>
                         <div class="breakdown-row"><span>Total Bill Amount</span><span>₹${Math.round(f.totalBill || 0).toLocaleString('en-IN')}</span></div>
                         <div class="breakdown-row"><span>Advance Paid</span><span style="color:#16a34a;">₹${Math.round(f.totalAdvance || 0).toLocaleString('en-IN')}</span></div>
-                        ${f.discount > 0 ? `<div class="breakdown-row"><span>Discount</span><span style="color:#16a34a;">₹${Math.round(f.discount || 0).toLocaleString('en-IN')}</span></div>` : ''}
+                        ${f.discount > 0 ? (() => {
+                            const ipdMeta = formatDiscountMetaHtml(
+                                f.discountName || f.discountDetails?.name || apptData.discountDetails?.name,
+                                f.discountReason || f.discountDetails?.reason || apptData.discountDetails?.reason
+                            );
+                            return `<div class="breakdown-row"><span>Discount${ipdMeta ? `<div style="font-size:10px; font-weight:700; color:#1e293b; margin-top:2px;">${ipdMeta}</div>` : ''}</span><span style="color:#16a34a;">₹${Math.round(f.discount || 0).toLocaleString('en-IN')}</span></div>`;
+                        })() : ''}
                         <div class="breakdown-row total" style="padding-top:12px;border-top:1px solid #f1f5f9;"><span>${f.balance < 0 ? 'Overpaid' : 'Balance Due'}</span><span style="color:${f.balance > 0 ? '#e11d48' : '#16a34a'};">₹${Math.round(Math.abs(f.balance || 0)).toLocaleString('en-IN')}</span></div>
                     </div>`;
                 }
@@ -501,7 +510,7 @@ export default function TransactionsPage() {
             <div style="margin: 15px 0; padding: 12px; background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 10px;">
                 <div class="breakdown-row"><span>Subtotal</span><span style="font-weight: 700;">₹${Math.round(txSubtotal).toLocaleString('en-IN')}</span></div>
                 <div class="breakdown-row" style="color: #059669; font-weight: 700;">
-                    <span>Discount ${txDiscountReason ? `(${txDiscountReason})` : ''}</span>
+                    <span>Discount${txDiscountMetaHtml ? `<br/><span style="font-size:10px; font-weight:700; color:#1e293b;">${txDiscountMetaHtml}</span>` : ''}</span>
                     <span>- ₹${Math.round(txDiscount).toLocaleString('en-IN')}</span>
                 </div>
                 <div class="breakdown-row total" style="padding-top: 8px; border-top: 1.5px solid #cbd5e1; font-weight: 900;">

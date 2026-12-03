@@ -19,6 +19,8 @@ import { patientService } from '@/lib/integrations/services/patient.service';
 import BillPrintView from '@/components/lab/BillPrintView';
 import { formatPatientDisplayName, formatPatientNameWithPrefix, HONORIFIC_OPTIONS, cleanPatientName, getHospitalHonorificOptions, getHospitalHonorificItems, addHospitalCustomHonorific, cleanHonorificPrefix } from '@/lib/utils/name-utils';
 import { useParams } from 'next/navigation';
+import { DiscountMetaFields, useDiscountMeta } from '@/components/shared/DiscountMetaFields';
+import { validateDiscountMeta } from '@/lib/utils/discount-utils';
 
 function LabBillingPage() {
     const router = useRouter();
@@ -55,18 +57,34 @@ function LabBillingPage() {
     const [closing, setClosing] = useState(false);
     const [isNavigating, startNavigation] = useTransition();
 
-    // Patient name autocomplete state
-    const [patientSuggestions, setPatientSuggestions] = useState<Array<{ _id: string; name: string; mobile: string; email?: string; age?: number; ageUnit?: string; gender?: string }>>([]);
+    // Patient category & name autocomplete state (matches Pharmacy Create Invoice)
+    const [patientCategory, setPatientCategory] = useState<'hospital' | 'walkin'>('hospital');
+    const [patientSuggestions, setPatientSuggestions] = useState<Array<{ _id: string; patientId?: string; name: string; mobile: string; email?: string; age?: number; ageUnit?: string; gender?: string; honorific?: string; mrn?: string; patientType?: string; doctorName?: string; refDoctor?: string; address?: string }>>([]);
     const [showSuggestions, setShowSuggestions] = useState(false);
     const [searchingPatients, setSearchingPatients] = useState(false);
     const patientSearchDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
     const suggestionRef = useRef<HTMLDivElement>(null);
 
-    // Debounced patient search
+    // Clear patient fields handler
+    const handleClearPatientFields = useCallback(() => {
+        setPatient({
+            name: '',
+            honorific: '',
+            age: 0,
+            ageUnit: 'Years',
+            gender: '' as any,
+            mobile: '',
+            refDoctor: '',
+        });
+        setPatientSuggestions([]);
+        setShowSuggestions(false);
+    }, []);
+
+    // Debounced patient search (works in both OPD & IPD when Hospital Patient is active)
     const handlePatientNameChange = useCallback((value: string) => {
         setPatient(prev => ({ ...prev, name: value }));
         if (patientSearchDebounce.current) clearTimeout(patientSearchDebounce.current);
-        if (value.trim().length < 2 || billingMode === 'opd') {
+        if (patientCategory === 'walkin' || billingMode === 'lab' || value.trim().length < 2) {
             setPatientSuggestions([]);
             setShowSuggestions(false);
             return;
@@ -74,28 +92,35 @@ function LabBillingPage() {
         patientSearchDebounce.current = setTimeout(async () => {
             setSearchingPatients(true);
             try {
-                const res = await patientService.searchPatients(value.trim());
-                setPatientSuggestions(res.patients || []);
-                setShowSuggestions((res.patients || []).length > 0);
+                const res = await patientService.searchPatients(value.trim(), hospitalId);
+                const list = res.patients || [];
+                setPatientSuggestions(list);
+                setShowSuggestions(list.length > 0);
             } catch {
                 setPatientSuggestions([]);
                 setShowSuggestions(false);
             } finally {
                 setSearchingPatients(false);
             }
-        }, 350);
-    }, [billingMode]);
+        }, 300);
+    }, [billingMode, patientCategory, hospitalId]);
 
-    // Clear suggestions when billing mode changes
+    // Clear suggestions only when switching to Lab-to-Lab or Walk-in mode
     useEffect(() => {
-        setPatientSuggestions([]);
-        setShowSuggestions(false);
-    }, [billingMode]);
+        if (billingMode === 'lab' || patientCategory === 'walkin') {
+            setPatientSuggestions([]);
+            setShowSuggestions(false);
+        }
+    }, [billingMode, patientCategory]);
 
     // Select a patient from suggestions and auto-fill fields
-    const handleSelectPatient = useCallback((p: { _id: string; name: string; mobile: string; email?: string; age?: number; ageUnit?: string; gender?: string; honorific?: string }) => {
-        const cleanedName = cleanPatientName(p.name);
-        const resolvedHonorific = p.honorific || '';
+    const handleSelectPatient = useCallback((p: { _id: string; patientId?: string; name: string; mobile: string; email?: string; age?: number; ageUnit?: string; gender?: string; honorific?: string; mrn?: string; patientType?: string; doctorName?: string; refDoctor?: string }) => {
+        const cleanedName = cleanPatientName(p.name || (p as any).user?.name || '');
+        const resolvedHonorific = p.honorific || (p as any).profile?.honorific || (p as any).user?.honorific || '';
+        const rawGender = (p.gender || '').toLowerCase();
+        const normalizedGender = rawGender === 'male' ? 'Male' : rawGender === 'female' ? 'Female' : rawGender === 'other' ? 'Other' : '';
+        const matchedDoctor = p.doctorName || p.refDoctor || '';
+
         setPatient(prev => ({
             ...prev,
             name: cleanedName || p.name,
@@ -103,8 +128,15 @@ function LabBillingPage() {
             mobile: p.mobile || prev.mobile,
             age: p.age ?? prev.age,
             ageUnit: (p.ageUnit as any) || prev.ageUnit,
-            gender: (p.gender as any) || prev.gender,
+            gender: (normalizedGender as any) || prev.gender,
+            refDoctor: matchedDoctor || prev.refDoctor,
         }));
+        if (p.patientType) {
+            const pType = String(p.patientType).toLowerCase();
+            if (pType === 'ipd' || pType === 'opd') {
+                setBillingMode(pType as 'opd' | 'ipd');
+            }
+        }
         setPatientSuggestions([]);
         setShowSuggestions(false);
     }, []);
@@ -258,6 +290,14 @@ function LabBillingPage() {
 
     const [selectedTests, setSelectedTests] = useState<BillItem[]>([]);
     const [discount, setDiscount] = useState<number>(0);
+    const [discountType, setDiscountType] = useState<'rupees' | 'percent'>('rupees');
+    const {
+        discountName,
+        setDiscountName,
+        discountReason,
+        setDiscountReason,
+        resetDiscountMeta,
+    } = useDiscountMeta(user?.name);
     const [paidAmount, setPaidAmount] = useState<number>(0);
     const [paymentMode, setPaymentMode] = useState<'Cash' | 'UPI' | 'Card' | 'Mixed'>('Cash');
     const [mixedPayments, setMixedPayments] = useState({ cash: 0, card: 0, upi: 0 });
@@ -289,6 +329,10 @@ function LabBillingPage() {
                 }));
                 if (parsed.selectedTests) setSelectedTests(parsed.selectedTests);
                 if (parsed.discount) setDiscount(parsed.discount);
+                if (parsed.discountType) setDiscountType(parsed.discountType);
+                if (parsed.discountName !== undefined || parsed.discountReason !== undefined) {
+                    resetDiscountMeta(parsed.discountName, parsed.discountReason);
+                }
                 if (parsed.paidAmount) setPaidAmount(parsed.paidAmount);
                 if (parsed.paymentMode) setPaymentMode(parsed.paymentMode);
                 if (parsed.mixedPayments) setMixedPayments(parsed.mixedPayments);
@@ -298,7 +342,7 @@ function LabBillingPage() {
             }
         }
         setIsInitialized(true);
-    }, []);
+    }, [resetDiscountMeta]);
 
     useEffect(() => {
         if (!isInitialized || typeof window === 'undefined') return;
@@ -308,13 +352,16 @@ function LabBillingPage() {
             labClient,
             selectedTests,
             discount,
+            discountType,
+            discountName,
+            discountReason,
             paidAmount,
             paymentMode,
             mixedPayments,
             billingStatus,
         };
         localStorage.setItem('curechain_lab_billing_draft', JSON.stringify(draftData));
-    }, [isInitialized, billingMode, patient, labClient, selectedTests, discount, paidAmount, paymentMode, mixedPayments, billingStatus]);
+    }, [isInitialized, billingMode, patient, labClient, selectedTests, discount, discountType, discountName, discountReason, paidAmount, paymentMode, mixedPayments, billingStatus]);
 
     const [errors, setErrors] = useState<{ [key: string]: string }>({});
     const [touchedFields, setTouchedFields] = useState<Set<string>>(new Set());
@@ -344,7 +391,10 @@ function LabBillingPage() {
         }
 
         if (discount < 0) newErrors.discount = "Invalid discount";
-        else if (discount > totalAmount) newErrors.discount = "Exceeds total";
+        else if (discountType === 'percent' && discount > 100) newErrors.discount = "Cannot exceed 100%";
+        else if (discountType === 'rupees' && discount > totalAmount) newErrors.discount = "Exceeds total";
+        const discErr = validateDiscountMeta(discountAmount, discountName);
+        if (discErr) newErrors.discountName = discErr;
         if (paidAmount < 0) newErrors.paidAmount = "Invalid paid amount";
  
         if (paymentMode === 'Mixed') {
@@ -356,11 +406,14 @@ function LabBillingPage() {
         return Object.keys(newErrors).length === 0;
     };
 
-    React.useEffect(() => { validate(); }, [patient, discount, paidAmount, paymentMode, mixedPayments, selectedTests]);
-
     const totalAmount = selectedTests.reduce((sum, item) => sum + item.price, 0);
-    const finalAmount = Math.max(0, totalAmount - discount);
+    const discountAmount = discountType === 'percent'
+        ? Math.round((totalAmount * Math.min(discount, 100)) / 100)
+        : Math.min(discount, totalAmount);
+    const finalAmount = Math.max(0, totalAmount - discountAmount);
     const balance = Math.max(0, finalAmount - paidAmount);
+
+    React.useEffect(() => { validate(); }, [patient, discount, discountType, discountName, paidAmount, paymentMode, mixedPayments, selectedTests]);
 
     React.useEffect(() => {
         if (billingStatus === 'Paid') {
@@ -425,7 +478,9 @@ function LabBillingPage() {
         patientType: billingMode as 'opd' | 'ipd' | 'lab',
         items: selectedTests,
         totalAmount,
-        discount,
+        discount: discountAmount,
+        discountName: discountAmount > 0 ? discountName.trim() : undefined,
+        discountReason: discountAmount > 0 ? (discountReason.trim() || undefined) : undefined,
         finalAmount,
         paidAmount: billingStatus === 'Paid' ? finalAmount : paidAmount,
         balance: billingStatus === 'Paid' ? 0 : Math.max(0, finalAmount - paidAmount),
@@ -444,6 +499,11 @@ function LabBillingPage() {
             toast.error('Fill patient details and select at least one test');
             return;
         }
+        const discountErr = validateDiscountMeta(discountAmount, discountName);
+        if (discountErr) {
+            toast.error(discountErr);
+            return;
+        }
         setShowPreview(true);
     };
 
@@ -452,6 +512,11 @@ function LabBillingPage() {
         // Duplicate prevention
         if (generatedBill) {
             toast('Invoice already generated. Use "Save Bill" to finish.', { icon: 'ℹ️' });
+            return;
+        }
+        const discountErr = validateDiscountMeta(discountAmount, discountName);
+        if (discountErr) {
+            toast.error(discountErr);
             return;
         }
 
@@ -474,6 +539,10 @@ function LabBillingPage() {
 
                 const res = await LabSampleService.finalizeOrder(sampleId, {
                     totalAmount: finalAmount,
+                    discount: discountAmount,
+                    discountAmount,
+                    discountName: discountAmount > 0 ? discountName.trim() : undefined,
+                    discountReason: discountAmount > 0 ? (discountReason.trim() || undefined) : undefined,
                     items: selectedTests,
                     patientDetails: effectivePatient
                 });
@@ -488,7 +557,9 @@ function LabBillingPage() {
                     patientType: billingMode as any,
                     items: selectedTests,
                     totalAmount,
-                    discount,
+                    discount: discountAmount,
+                    discountName: discountAmount > 0 ? discountName.trim() : undefined,
+                    discountReason: discountAmount > 0 ? (discountReason.trim() || undefined) : undefined,
                     finalAmount,
                     paidAmount: paidAmt,
                     balance: bal,
@@ -504,7 +575,9 @@ function LabBillingPage() {
                     patientType: billingMode as any,
                     items: selectedTests,
                     totalAmount,
-                    discount,
+                    discount: discountAmount,
+                    discountName: discountAmount > 0 ? discountName.trim() : undefined,
+                    discountReason: discountAmount > 0 ? (discountReason.trim() || undefined) : undefined,
                     finalAmount,
                     paidAmount: paidAmt,
                     balance: bal,
@@ -681,20 +754,69 @@ function LabBillingPage() {
                             ? 'border-blue-200 dark:border-blue-800/40'
                             : 'border-gray-200 dark:border-gray-700'
                     }`}>
-                        <div className={`flex items-center gap-2 mb-4 lg:mb-6 border-b pb-3 lg:pb-4 ${
+                        <div className={`flex flex-wrap items-center justify-between gap-2 mb-4 lg:mb-6 border-b pb-3 lg:pb-4 ${
                             billingMode === 'ipd'
                                 ? 'border-blue-100 dark:border-blue-800/30'
                                 : 'border-gray-100 dark:border-gray-700'
                         }`}>
-                            <span className={`w-1 h-5 rounded-full ${
-                                billingMode === 'ipd' ? 'bg-blue-600' : 'bg-indigo-600'
-                            }`} />
-                            <h3 className="text-base font-semibold text-gray-900 dark:text-white">Patient Information</h3>
-                            {billingMode === 'ipd' && (
-                                <span className="ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/50">
-                                    IPD
-                                </span>
-                            )}
+                            <div className="flex items-center gap-2">
+                                <span className={`w-1 h-5 rounded-full ${
+                                    billingMode === 'ipd' ? 'bg-blue-600' : 'bg-indigo-600'
+                                }`} />
+                                <h3 className="text-base font-semibold text-gray-900 dark:text-white">Patient Information</h3>
+                                {billingMode === 'ipd' && (
+                                    <span className="ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/50">
+                                        IPD
+                                    </span>
+                                )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                {(patient.name || patient.mobile || patient.refDoctor) && (
+                                    <button
+                                        type="button"
+                                        onClick={handleClearPatientFields}
+                                        className="flex items-center gap-1 px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl text-[10px] font-bold uppercase tracking-wider transition-all border border-red-200"
+                                        title="Clear patient details"
+                                    >
+                                        <X size={12} />
+                                        <span>Clear</span>
+                                    </button>
+                                )}
+                                <div className="flex items-center p-0.5 bg-gray-100 dark:bg-gray-700/60 rounded-xl border border-gray-200 dark:border-gray-600">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setPatientCategory('hospital');
+                                            setPatientSuggestions([]);
+                                            setShowSuggestions(false);
+                                        }}
+                                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all flex items-center gap-1 ${
+                                            patientCategory === 'hospital'
+                                                ? 'bg-indigo-600 text-white shadow-sm'
+                                                : 'text-gray-500 hover:text-gray-900 dark:hover:text-white'
+                                        }`}
+                                    >
+                                        <User size={11} />
+                                        <span>Hospital Patient</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setPatientCategory('walkin');
+                                            setPatientSuggestions([]);
+                                            setShowSuggestions(false);
+                                        }}
+                                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-all flex items-center gap-1 ${
+                                            patientCategory === 'walkin'
+                                                ? 'bg-gray-800 text-white shadow-sm'
+                                                : 'text-gray-500 hover:text-gray-900 dark:hover:text-white'
+                                        }`}
+                                    >
+                                        <User size={11} />
+                                        <span>Walk-in Patient</span>
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div className="space-y-1.5 relative" ref={suggestionRef}>
@@ -730,11 +852,11 @@ function LabBillingPage() {
                                     </select>
                                     <div className="relative flex-1">
                                         <input
-                                            placeholder={billingMode === 'opd' ? "Enter patient name..." : "Search registered patient..."}
+                                            placeholder={patientCategory === 'hospital' ? "Search registered patient..." : "Enter walk-in patient name..."}
                                             className="w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg pl-9 pr-4 py-2.5 outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all text-sm font-medium"
                                             value={patient.name}
                                             onChange={e => handlePatientNameChange(e.target.value)}
-                                            onFocus={() => billingMode !== 'opd' && patient.name.length >= 2 && patientSuggestions.length > 0 && setShowSuggestions(true)}
+                                            onFocus={() => patientCategory === 'hospital' && patient.name.trim().length >= 2 && (patientSuggestions.length > 0 ? setShowSuggestions(true) : handlePatientNameChange(patient.name))}
                                             autoComplete="off"
                                         />
                                         <div className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none">
@@ -744,22 +866,38 @@ function LabBillingPage() {
                                         </div>
                                     </div>
                                 </div>
-                                {showSuggestions && patientSuggestions.length > 0 && (
-                                    <div className="absolute z-50 top-full mt-1 left-0 right-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-lg overflow-hidden max-h-52 overflow-y-auto">
+                                {patientCategory === 'hospital' && showSuggestions && patientSuggestions.length > 0 && (
+                                    <div className="absolute z-50 top-full mt-1 left-0 right-0 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-lg overflow-hidden max-h-60 overflow-y-auto">
                                         {patientSuggestions.map(p => (
                                             <button
                                                 key={p._id}
                                                 type="button"
-                                                onMouseDown={() => handleSelectPatient(p)}
-                                                className="w-full text-left px-4 py-2.5 flex items-center gap-3 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors group border-b border-gray-100 dark:border-gray-700 last:border-0"
+                                                onMouseDown={(e) => {
+                                                    e.preventDefault();
+                                                    handleSelectPatient(p);
+                                                }}
+                                                className="w-full text-left px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors group border-b border-gray-100 dark:border-gray-700 last:border-0"
                                             >
-                                                <div className="flex-shrink-0 w-7 h-7 rounded-full bg-indigo-100 dark:bg-indigo-900/40 flex items-center justify-center">
-                                                    <User size={13} className="text-indigo-600 dark:text-indigo-400" />
+                                                <div className="flex items-center gap-3 min-w-0">
+                                                    <div className="flex-shrink-0 w-7 h-7 rounded-full bg-indigo-100 dark:bg-indigo-900/40 flex items-center justify-center">
+                                                        <User size={13} className="text-indigo-600 dark:text-indigo-400" />
+                                                    </div>
+                                                    <div className="min-w-0">
+                                                        <p className="text-sm font-semibold text-gray-900 dark:text-white truncate">{formatPatientDisplayName(p, p, true) || p.name}</p>
+                                                        <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                                                            {p.mobile}{p.mrn && p.mrn !== 'N/A' ? ` · ${p.mrn}` : ''}{p.doctorName ? ` · ${p.doctorName}` : ''}
+                                                        </p>
+                                                    </div>
                                                 </div>
-                                                <div className="min-w-0">
-                                                    <p className="text-sm font-semibold text-gray-900 dark:text-white truncate">{formatPatientDisplayName(p, p, true) || p.name}</p>
-                                                    <p className="text-xs text-gray-500 dark:text-gray-400">{p.mobile}</p>
-                                                </div>
+                                                {p.patientType && (
+                                                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${
+                                                        String(p.patientType).toUpperCase() === 'IPD'
+                                                            ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                                                            : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                                    }`}>
+                                                        {p.patientType}
+                                                    </span>
+                                                )}
                                             </button>
                                         ))}
                                     </div>
@@ -1051,6 +1189,55 @@ function LabBillingPage() {
                             <div className="flex justify-between items-center text-sm">
                                 <span className="text-gray-500">Subtotal ({selectedTests.length} items)</span>
                                 <span className="font-semibold text-gray-900 dark:text-white">₹{totalAmount}</span>
+                            </div>
+
+                            {/* Discount */}
+                            <div className="space-y-2">
+                                <label className="text-xs font-medium text-gray-500">Discount</label>
+                                <div className="flex gap-2 items-center">
+                                    <div className="flex rounded-lg border border-gray-200 dark:border-gray-700 overflow-hidden text-xs font-bold shrink-0">
+                                        <button
+                                            type="button"
+                                            onClick={() => { setDiscountType('rupees'); setDiscount(0); }}
+                                            className={`px-2.5 py-2 transition-all ${
+                                                discountType === 'rupees'
+                                                    ? 'bg-indigo-600 text-white'
+                                                    : 'bg-white dark:bg-gray-900 text-gray-500 hover:bg-gray-50'
+                                            }`}
+                                        >₹</button>
+                                        <button
+                                            type="button"
+                                            onClick={() => { setDiscountType('percent'); setDiscount(0); }}
+                                            className={`px-2.5 py-2 transition-all ${
+                                                discountType === 'percent'
+                                                    ? 'bg-indigo-600 text-white'
+                                                    : 'bg-white dark:bg-gray-900 text-gray-500 hover:bg-gray-50'
+                                            }`}
+                                        >%</button>
+                                    </div>
+                                    <input
+                                        type="number" min={0} onWheel={(e) => e.currentTarget.blur()} onKeyDown={(e) => { if (e.key === '-' || e.key === 'e' || e.key === 'E') e.preventDefault(); }} onFocus={(e) => e.target.select()}
+                                        max={discountType === 'percent' ? 100 : totalAmount}
+                                        placeholder={discountType === 'percent' ? '0–100' : '0'}
+                                        className="flex-1 min-w-0 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2 text-xs font-bold outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all"
+                                        value={discount || ''}
+                                        onChange={e => setDiscount(Math.max(0, Number(e.target.value)))}
+                                        disabled={!!generatedBill}
+                                    />
+                                    {discountAmount > 0 && (
+                                        <span className="text-xs font-bold text-rose-500 shrink-0">-₹{discountAmount}</span>
+                                    )}
+                                </div>
+                                {errors.discount && <p className="text-[10px] text-rose-500">{errors.discount}</p>}
+                                <DiscountMetaFields
+                                    discountAmount={discountAmount}
+                                    discountName={discountName}
+                                    onDiscountNameChange={setDiscountName}
+                                    discountReason={discountReason}
+                                    onDiscountReasonChange={setDiscountReason}
+                                    alwaysVisible={true}
+                                    disabled={!!generatedBill}
+                                />
                             </div>
 
                             <div className="bg-emerald-50 dark:bg-emerald-900/10 p-5 rounded-xl border border-emerald-100 dark:border-emerald-800/30">

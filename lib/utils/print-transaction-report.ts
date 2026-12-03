@@ -1,6 +1,7 @@
 import { formatPatientNameWithPrefix, formatDoctorName, formatPatientDisplayName } from '@/lib/utils/name-utils';
 import { calculateExactAge, formatReportDateTime } from '@/lib/utils/date-utils';
 import { computeAgeFromDob } from '@/lib/print-utils';
+import { formatDiscountMetaHtml } from '@/lib/utils/discount-utils';
 
 export const numberToWords = (num: number): string => {
     if (num === 0) return "Zero Only";
@@ -437,7 +438,10 @@ const buildReportBodyHTML = (
             <div class="totals-box">
                 <table>
                     <tr><td>Grand Total :</td><td>${fmt(totals.grandTotal)}</td></tr>
-                    ${(totals.discount && totals.discount > 0) ? `<tr style="color:#c0392b;"><td>(-) Discount / Adj. :</td><td>- ${fmt(totals.discount)}</td></tr>` : ''}
+                    ${(totals.discount && totals.discount > 0) ? (() => {
+                        const dMetaHtml = formatDiscountMetaHtml(totals.discountName, totals.discountReason);
+                        return `<tr style="color:#c0392b;"><td>(-) Discount / Adj. :${dMetaHtml ? `<div style="font-size:9px; color:#1e293b; font-weight:700; margin-top:2px;">${dMetaHtml}</div>` : ''}</td><td>- ${fmt(totals.discount)}</td></tr>`;
+                    })() : ''}
                     <tr style="font-weight:bold; border-top: 1px solid #333;"><td>After Discount :</td><td>${fmt(totals.grandTotal - (totals.discount || 0))}</td></tr>
                     ${options?.paymentModeSplit ? `
                         <tr><td>(-) Paid (${options.paymentModeSplit.modeLabel}) :</td><td>- ${fmt(options.paymentModeSplit.modePaid)}</td></tr>
@@ -584,6 +588,8 @@ export interface SplitBillSection {
     totals: {
         grandTotal: number;
         discount: number;
+        discountName?: string;
+        discountReason?: string;
         totalPaid: number;
         balance: number;
     };

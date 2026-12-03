@@ -41,7 +41,7 @@ const BillPreviewModal: React.FC<BillPreviewModalProps> = ({
 }) => {
     const params = useParams() as any;
     const resolvedHospitalId = hospitalId || params?.hospitalId || '';
-    const { printWithHeader, setPrintWithHeader, showHonorificInReceipts, setShowHonorificInReceipts } = usePrintStore();
+    const { printWithHeader, setPrintWithHeader, showHonorificInReceipts, setShowHonorificInReceipts, showDiscountMeta, setShowDiscountMeta } = usePrintStore();
     const printRef = useRef<HTMLDivElement>(null);
     const whatsAppButtonRef = useRef<WhatsAppSendButtonHandle>(null);
     const [isAutoSendingWhatsApp, setIsAutoSendingWhatsApp] = useState(false);
@@ -203,6 +203,22 @@ Thank you for choosing ${hospName}. Stay Healthy.`;
                         >
                             Title: {showHonorificInReceipts ? 'ON' : 'OFF'}
                         </button>
+
+                        {/* Discount Name & Reason Toggle (shown when discount applied) */}
+                        {(billData?.discount || 0) > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => setShowDiscountMeta(!showDiscountMeta)}
+                                title={showDiscountMeta ? 'Hide discount name & reason in receipt' : 'Show discount name & reason in receipt'}
+                                className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-wider border transition-all ${
+                                    showDiscountMeta
+                                        ? 'bg-amber-500 text-white border-amber-500 shadow-xs'
+                                        : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-600 hover:bg-gray-100'
+                                }`}
+                            >
+                                Discount Info: {showDiscountMeta ? 'ON' : 'OFF'}
+                            </button>
+                        )}
 
                         {/* WhatsApp Send Button */}
                         <WhatsAppSendButton

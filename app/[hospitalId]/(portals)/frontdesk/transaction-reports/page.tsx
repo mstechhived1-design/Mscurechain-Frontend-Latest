@@ -16,6 +16,9 @@ import DischargeSummaryView from '@/components/frontdesk/DischargeSummaryView';
 import ReportFormatToggle, { ReportTemplateFormat } from '@/components/frontdesk/ReportFormatToggle';
 import { formatPatientNameWithPrefix, formatPatientDisplayName } from '@/lib/utils/name-utils';
 import { formatReportDateTime, resolveReportTimestamp } from '@/lib/utils/date-utils';
+import { useAuthStore } from '@/stores/authStore';
+import { DiscountMetaFields, useDiscountMeta } from '@/components/shared/DiscountMetaFields';
+import { validateDiscountMeta } from '@/lib/utils/discount-utils';
 import { useSearchParams, useParams, useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 import PatientSearchDropdown from '@/components/shared/PatientSearchDropdown';
@@ -717,6 +720,8 @@ export const mapBillSummaryToState = (summary: any, targetAdmission: any) => {
         diags: mappedDiags,
         payments: mappedPay,
         discount: Number(summary?.financials?.discount || 0),
+        discountName: summary?.financials?.discountName || summary?.financials?.discountDetails?.name || '',
+        discountReason: summary?.financials?.discountReason || summary?.financials?.discountDetails?.reason || '',
     };
 };
 
@@ -817,6 +822,14 @@ export default function TransactionReportsPage() {
     const [diags, setDiags] = useState<DiagCharge[]>([]);
     const [payments, setPay] = useState<Payment[]>([]);
     const [discount, setDiscount] = useState<number>(0);
+    const { user } = useAuthStore();
+    const {
+        discountName,
+        setDiscountName,
+        discountReason,
+        setDiscountReason,
+        resetDiscountMeta,
+    } = useDiscountMeta(user?.name);
     const [hospital, setHospital] = useState<any>(null);
     const [patient, setPatient] = useState<any>(null);
     const [admission, setAdmission] = useState<any>(null);
@@ -1328,7 +1341,14 @@ export default function TransactionReportsPage() {
                         admission: currentAdm,
                         admissionId: currentAdm?.admissionId || currentAdm?._id || '',
                     };
-                    const totals = { grandTotal: grand, totalPaid: activeTotPaid, balance: balance, discount: discount };
+                    const totals = {
+                        grandTotal: grand,
+                        totalPaid: activeTotPaid,
+                        balance: balance,
+                        discount: discount,
+                        discountName: discount > 0 ? discountName.trim() : undefined,
+                        discountReason: discount > 0 ? (discountReason.trim() || undefined) : undefined,
+                    };
                     await helpdeskService.updateTransactionReport(loadReportId, {
                         reportData,
                         totals,
@@ -1383,12 +1403,13 @@ export default function TransactionReportsPage() {
         setDiags([]);
         setPay([]);
         setDiscount(0);
+        resetDiscountMeta();
         setTotalAdmissionsCount(0);
         setPatientType(null);
         setLoadReportId(null);
         setAvailableEncounters({ ipd: null, opd: null });
         router.push(`/${params.hospitalId}/frontdesk/transaction-reports`);
-    }, [patientId, params.hospitalId, router]);
+    }, [patientId, params.hospitalId, router, resetDiscountMeta]);
 
     const handleSelectPatient = useCallback((selected: any) => {
         setPatientSearchSource(null);
@@ -1406,6 +1427,7 @@ export default function TransactionReportsPage() {
             setDiags([]);
             setPay([]);
             setDiscount(0);
+            resetDiscountMeta();
             setTotalAdmissionsCount(0);
             setPatientType(null);
             setLoadReportId(null);
@@ -1414,7 +1436,7 @@ export default function TransactionReportsPage() {
             setIsLoadingActive(true);
         }
         router.push(`/${params.hospitalId}/frontdesk/transaction-reports?patientId=${nextId}`);
-    }, [patientId, params.hospitalId, router]);
+    }, [patientId, params.hospitalId, router, resetDiscountMeta]);
 
     // Persistence: Load from localStorage
     useEffect(() => {
@@ -1426,6 +1448,7 @@ export default function TransactionReportsPage() {
             setDiags([]);
             setPay([]);
             setDiscount(0);
+            resetDiscountMeta();
             setPatient(null);
             setAdmission(null);
             setLoadReportId(null);
@@ -1465,19 +1488,20 @@ export default function TransactionReportsPage() {
                     setDiags([...(data.diags || []), ...(data.rads || [])].map((x: any, i: number) => normalizeDiag(x, i, x.category || 'investigation')));
                     setPay((data.payments || []).map(normalizePayment));
                     setDiscount(data.discount || 0);
+                    resetDiscountMeta(data.discountName || data.totals?.discountName, data.discountReason || data.totals?.discountReason);
                     if (data.printConfig) setPrintConfig(prev => ({ ...prev, ...data.printConfig }));
                 }
             } catch (e) { console.error("Failed to parse saved draft", e); }
         }
-    }, [patientId]);
+    }, [patientId, resetDiscountMeta]);
 
     // Persistence: Save to localStorage (only when patientId is present)
     useEffect(() => {
         if (!patientId) return;
-        const data = { doctors, admissions, meds, services, diags, payments, discount, printConfig, activeEncounterType };
+        const data = { doctors, admissions, meds, services, diags, payments, discount, discountName, discountReason, printConfig, activeEncounterType };
         const key = activeEncounterType === 'OPD' ? `txn_report_${patientId}_OPD` : `txn_report_${patientId}`;
         localStorage.setItem(key, JSON.stringify(data));
-    }, [doctors, admissions, meds, services, diags, payments, discount, printConfig, patientId, activeEncounterType]);
+    }, [doctors, admissions, meds, services, diags, payments, discount, discountName, discountReason, printConfig, patientId, activeEncounterType]);
 
     const loadEncounterData = useCallback(async (type: 'IPD' | 'OPD', ipdRecord?: any, prefetchedReports?: any[]) => {
         if (!patientId) return;
@@ -1502,6 +1526,7 @@ export default function TransactionReportsPage() {
                         setDiags([...(localDraft.diags || []), ...(localDraft.rads || [])].map((x: any, i: number) => normalizeDiag(x, i, x.category || 'investigation')));
                         setPay((localDraft.payments || []).map(normalizePayment));
                         setDiscount(localDraft.discount || localDraft.totals?.discount || 0);
+                        resetDiscountMeta(localDraft.discountName || localDraft.totals?.discountName, localDraft.discountReason || localDraft.totals?.discountReason);
                         if (localDraft.loadReportId) setLoadReportId(localDraft.loadReportId);
                         setIsLoadingActive(false);
                         return;
@@ -1526,6 +1551,7 @@ export default function TransactionReportsPage() {
                     ]);
                     setPay((r.reportData?.payments || []).map(normalizePayment));
                     setDiscount(r.totals?.discount || 0);
+                    resetDiscountMeta(r.totals?.discountName, r.totals?.discountReason);
                     if (r._id) setLoadReportId(r._id);
                 } else {
                     setDoctors([]);
@@ -1535,6 +1561,7 @@ export default function TransactionReportsPage() {
                     setDiags([]);
                     setPay([]);
                     setDiscount(0);
+                    resetDiscountMeta();
                 }
             } catch (err) {
                 console.error("Failed to load OPD bill:", err);
@@ -1545,6 +1572,7 @@ export default function TransactionReportsPage() {
                 setDiags([]);
                 setPay([]);
                 setDiscount(0);
+                resetDiscountMeta();
             } finally {
                 setIsLoadingActive(false);
             }
@@ -1660,6 +1688,7 @@ export default function TransactionReportsPage() {
                     setDiags([...(localDraft.diags || []), ...(localDraft.rads || [])].map((x: any, i: number) => normalizeDiag(x, i, x.category || 'investigation')));
                     setPay(mergePaymentsWithLive((localDraft.payments || []).map(normalizePayment)));
                     setDiscount(localDraft.discount || localDraft.totals?.discount || 0);
+                    resetDiscountMeta(localDraft.discountName || localDraft.totals?.discountName, localDraft.discountReason || localDraft.totals?.discountReason);
                     if (localDraft.loadReportId) setLoadReportId(localDraft.loadReportId);
                     if (liveAdmission) setAdmission(liveAdmission);
                     else if (localDraft.admission) setAdmission(localDraft.admission);
@@ -1688,6 +1717,7 @@ export default function TransactionReportsPage() {
                 ]);
                 setPay(mergePaymentsWithLive((r.reportData?.payments || []).map(normalizePayment)));
                 setDiscount(r.totals?.discount || 0);
+                resetDiscountMeta(r.totals?.discountName, r.totals?.discountReason);
                 if (liveAdmission) setAdmission(liveAdmission);
                 else if (r.admission) setAdmission(r.admission);
                 else if (r.reportData?.admission) setAdmission(r.reportData.admission);
@@ -1720,6 +1750,7 @@ export default function TransactionReportsPage() {
                                 setDiags(mapped.diags);
                                 setPay((mapped.payments || []).map(normalizePayment));
                                 setDiscount(mapped.discount);
+                                resetDiscountMeta(mapped.discountName, mapped.discountReason);
                                 loaded = true;
                             }
                         }
@@ -1741,6 +1772,7 @@ export default function TransactionReportsPage() {
                         ]);
                         setPay((r.reportData?.payments || []).map(normalizePayment));
                         setDiscount(r.totals?.discount || 0);
+                        resetDiscountMeta(r.totals?.discountName, r.totals?.discountReason);
                         if (r.admission) setAdmission(r.admission);
                     } else {
                         setDoctors([]);
@@ -1750,6 +1782,7 @@ export default function TransactionReportsPage() {
                         setDiags([]);
                         setPay([]);
                         setDiscount(0);
+                        resetDiscountMeta();
                     }
                 }
 
@@ -1773,11 +1806,11 @@ export default function TransactionReportsPage() {
                     .catch(() => {});
             } catch (err) {
                 console.error("Failed to load IPD bill:", err);
-            } finally {
+        } finally {
                 setIsLoadingActive(false);
             }
         }
-    }, [patientId, urlLoadReportId]);
+    }, [patientId, urlLoadReportId, resetDiscountMeta]);
 
     useEffect(() => {
         if (!patientId) return;
@@ -1888,6 +1921,7 @@ export default function TransactionReportsPage() {
                         ]);
                         setPay((r.reportData?.payments || []).map(normalizePayment));
                         setDiscount(r.totals?.discount || 0);
+                        resetDiscountMeta(r.totals?.discountName, r.totals?.discountReason);
                         if (r.reportData?.dischargeData) {
                             setDischargeData(r.reportData.dischargeData);
                         } else if (r.dischargeData) {
@@ -1965,7 +1999,7 @@ export default function TransactionReportsPage() {
                 }
             })
             .catch(err => console.error("Failed to fetch history:", err));
-    }, [patientId, urlLoadReportId, formatParam, loadEncounterData]);
+    }, [patientId, urlLoadReportId, formatParam, loadEncounterData, resetDiscountMeta]);
 
     const initialLoadedRef = useRef<string | null>(null);
     useEffect(() => {
@@ -2105,7 +2139,14 @@ export default function TransactionReportsPage() {
         };
         const totals = isDateFilterActive
             ? { grandTotal: rangeGrand, totalPaid: rangeActiveTotPaid, balance: rangeBalance, discount: 0 }
-            : { grandTotal: grand, totalPaid: activeTotPaid, balance: balance, discount: discount };
+            : {
+                grandTotal: grand,
+                totalPaid: activeTotPaid,
+                balance: balance,
+                discount: discount,
+                discountName: discount > 0 ? discountName.trim() : undefined,
+                discountReason: discount > 0 ? (discountReason.trim() || undefined) : undefined,
+              };
 
         const isActuallyDischarged = /discharged/i.test(currentAdm?.status || '') && !/active|admitted/i.test(currentAdm?.status || '');
         return { h, currentAdm, reportData, totals, isActuallyDischarged };
@@ -2114,6 +2155,11 @@ export default function TransactionReportsPage() {
     const handlePrint = () => {
         if (dateValidationError) {
             toast.error(dateValidationError);
+            return;
+        }
+        const discErr = validateDiscountMeta(isDateFilterActive ? 0 : discount, discountName);
+        if (discErr) {
+            toast.error(discErr);
             return;
         }
         const { h, currentAdm, reportData, totals, isActuallyDischarged } = buildPrintPayload();
@@ -2136,6 +2182,11 @@ export default function TransactionReportsPage() {
     ) => {
         if (dateValidationError) {
             toast.error(dateValidationError);
+            return;
+        }
+        const discErr = validateDiscountMeta(isDateFilterActive ? 0 : discount, discountName);
+        if (discErr) {
+            toast.error(discErr);
             return;
         }
         if (!patientId) {
@@ -2180,6 +2231,11 @@ export default function TransactionReportsPage() {
     const handleSaveReport = async () => {
         if (!patientId) {
             toast.error("Please select a patient first");
+            return;
+        }
+        const discErr = validateDiscountMeta(discount, discountName);
+        if (discErr) {
+            toast.error(discErr);
             return;
         }
 
@@ -2231,7 +2287,14 @@ export default function TransactionReportsPage() {
                 admission: currentAdm,
                 admissionId: currentAdm?.admissionId || currentAdm?._id || '',
             };
-            const totals = { grandTotal: grand, totalPaid: activeTotPaid, balance: balance, discount: discount };
+            const totals = {
+                grandTotal: grand,
+                totalPaid: activeTotPaid,
+                balance: balance,
+                discount: discount,
+                discountName: discount > 0 ? discountName.trim() : undefined,
+                discountReason: discount > 0 ? (discountReason.trim() || undefined) : undefined,
+            };
 
             if (isManualReport) {
                 await helpdeskService.updateTransactionReport(loadReportId, {
@@ -2313,7 +2376,7 @@ export default function TransactionReportsPage() {
     const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
     const stateRef = useRef({
-        doctors, admissions, meds, services, diags, payments, discount,
+        doctors, admissions, meds, services, diags, payments, discount, discountName, discountReason,
         patientId, admission, availableEncounters, loadReportId,
         patientType, printConfig, templateFormat, dischargeData, patient,
         grand, activeTotPaid, balance
@@ -2321,16 +2384,17 @@ export default function TransactionReportsPage() {
 
     useEffect(() => {
         stateRef.current = {
-            doctors, admissions, meds, services, diags, payments, discount,
+            doctors, admissions, meds, services, diags, payments, discount, discountName, discountReason,
             patientId, admission, availableEncounters, loadReportId,
             patientType, printConfig, templateFormat, dischargeData, patient,
             grand, activeTotPaid, balance
         };
-    }, [doctors, admissions, meds, services, diags, payments, discount, patientId, admission, availableEncounters, loadReportId, patientType, printConfig, templateFormat, dischargeData, patient, grand, activeTotPaid, balance]);
+    }, [doctors, admissions, meds, services, diags, payments, discount, discountName, discountReason, patientId, admission, availableEncounters, loadReportId, patientType, printConfig, templateFormat, dischargeData, patient, grand, activeTotPaid, balance]);
 
     const performAutoSave = useCallback(async () => {
         const snap = stateRef.current;
         if (!snap.patientId || snap.admissions.length === 0) return;
+        if (snap.discount > 0 && !snap.discountName.trim()) return;
 
         try {
             setAutoSaveStatus('saving');
@@ -2376,7 +2440,14 @@ export default function TransactionReportsPage() {
                 admission: currentAdm,
                 admissionId: currentAdm?.admissionId || currentAdm?._id || '',
             };
-            const totals = { grandTotal: snap.grand, totalPaid: snap.activeTotPaid, balance: snap.balance, discount: snap.discount };
+            const totals = {
+                grandTotal: snap.grand,
+                totalPaid: snap.activeTotPaid,
+                balance: snap.balance,
+                discount: snap.discount,
+                discountName: snap.discount > 0 ? snap.discountName.trim() : undefined,
+                discountReason: snap.discount > 0 ? (snap.discountReason.trim() || undefined) : undefined,
+            };
 
             const isManual = !!(snap.loadReportId && !snap.loadReportId.startsWith('AUTO_BILL_'));
             if (isManual && snap.loadReportId) {
@@ -3578,6 +3649,14 @@ export default function TransactionReportsPage() {
                                                 placeholder="0"
                                             />
                                         </div>
+                                        <DiscountMetaFields
+                                            discountAmount={discount}
+                                            discountName={discountName}
+                                            onDiscountNameChange={setDiscountName}
+                                            discountReason={discountReason}
+                                            onDiscountReasonChange={setDiscountReason}
+                                            alwaysVisible={true}
+                                        />
                                         <div>
                                             <p className="text-[9px] sm:text-[10px] text-slate-400 font-black mb-1 uppercase tracking-widest leading-none">Final Balance Amount</p>
                                             <p className={`text-2xl sm:text-4xl font-black tracking-tighter ${(isDateFilterActive ? rangeBalance : balance) > 0 ? 'text-rose-600' : 'text-slate-900'}`}>{fmt(isDateFilterActive ? rangeBalance : balance)}</p>

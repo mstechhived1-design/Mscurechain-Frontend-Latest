@@ -25,6 +25,8 @@ const mapInvoiceToBill = (b: any): PharmacyBill => ({
   prescriptionSource: b.prescriptionSource,
   orderId: b.orderId,
   notes: b.notes,
+  discountName: b.discountName,
+  discountReason: b.discountReason,
   items: (b.items || []).map((item: any) => ({
     productId: item.drug || item.product || item._id,
     itemName: item.productName || item.itemName || item.name || item.brand || item.brandName || "",
@@ -45,6 +47,8 @@ const mapInvoiceToBill = (b: any): PharmacyBill => ({
     taxableAmount: Math.round(Number((b.subTotal || 0) - (b.discountTotal || 0)) * 100) / 100,
     taxGST: Math.round(Number(b.taxTotal || 0) * 100) / 100,
     discount: Math.round(Number(b.discountTotal || 0) * 100) / 100,
+    discountName: b.discountName,
+    discountReason: b.discountReason,
     grandTotal: Math.round(Number(b.netPayable || 0) * 100) / 100,
     paidAmount: Math.round(Number(b.paid || 0) * 100) / 100,
     balanceDue: Math.round(Number(b.balance || 0) * 100) / 100,
@@ -216,6 +220,9 @@ export const PharmacyBillingService = {
       balance?: number;
       items?: any[];
       subTotal?: number;
+      discountTotal?: number;
+      discountName?: string;
+      discountReason?: string;
       taxTotal?: number;
       netPayable?: number;
       paymentDetails?: any;

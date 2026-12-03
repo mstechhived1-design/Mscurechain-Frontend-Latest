@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { hospitalAdminService } from '@/lib/integrations/services/hospitalAdmin.service';
 import Image from 'next/image';
 import { usePrintStore } from '@/stores/printStore';
+import { formatDiscountMetaText } from '@/lib/utils/discount-utils';
 
 interface DoctorCharge    { id: string; doctorName: string; specialization: string; rate: number; visits: number; }
 interface AdmissionCharge { id: string; chargeType: string; description: string; rate: number; days: number; }
@@ -19,6 +20,9 @@ export interface PrintData {
     services: ServiceCharge[];
     diags: DiagCharge[];
     payments: Payment[];
+    discount?: number;
+    discountName?: string;
+    discountReason?: string;
 }
 
 const fmt = (n: any) => {
@@ -76,7 +80,7 @@ const AmtRow = ({ label, value, bold }: { label: string; value: string; bold?: b
 export default function TransactionReportPrint({ data }: { data: PrintData }) {
     const [hospital, setHospital] = useState<any>(null);
     const { doctors, admissions, meds, services, diags, payments } = data;
-    const { printWithHeader } = usePrintStore();
+    const { printWithHeader, showDiscountMeta } = usePrintStore();
 
     useEffect(() => {
         hospitalAdminService.getHospital().then(setHospital).catch(() => {});
@@ -292,6 +296,18 @@ export default function TransactionReportPrint({ data }: { data: PrintData }) {
                             <td style={{ padding: '6px 8px', fontWeight: 800, fontSize: 13, color: '#1e3a8a' }}>Grand Total</td>
                             <td style={{ padding: '6px 8px', fontWeight: 800, fontSize: 13, color: '#1e3a8a', textAlign: 'right' }}>{fmt(grand)}</td>
                         </tr>
+                        {(data.discount || 0) > 0 && (() => {
+                            const dMeta = showDiscountMeta ? formatDiscountMetaText(data.discountName, data.discountReason) : '';
+                            return (
+                                <tr style={{ color: '#c0392b' }}>
+                                    <td style={{ padding: '4px 8px', fontSize: 11, fontWeight: 600 }}>
+                                        (-) Discount
+                                        {dMeta && <div style={{ fontSize: 9.5, color: '#1e293b', fontWeight: 700, whiteSpace: 'pre-line' }}>{dMeta}</div>}
+                                    </td>
+                                    <td style={{ padding: '4px 8px', fontSize: 11, fontWeight: 700, textAlign: 'right' }}>- {fmt(data.discount)}</td>
+                                </tr>
+                            );
+                        })()}
                         <AmtRow label="Total Paid" value={fmt(totPaid)} />
                         <tr style={{ background: balance > 0 ? '#fee2e2' : '#dcfce7' }}>
                             <td style={{ padding: '6px 8px', fontWeight: 800, color: balance > 0 ? '#b91c1c' : '#15803d' }}>Balance Due</td>

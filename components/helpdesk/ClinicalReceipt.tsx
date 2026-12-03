@@ -9,6 +9,10 @@ import { sanitizePatientName, formatPatientNameWithPrefix } from "@/lib/utils/na
 import { usePrintStore } from "@/stores/printStore";
 import { WhatsAppSendButton, WhatsAppSendButtonHandle, formatDynamicWhatsAppCaption } from "../WhatsApp/WhatsAppSendButton";
 import { useParams } from "next/navigation";
+import toast from "react-hot-toast";
+import { useAuthStore } from "@/stores/authStore";
+import { DiscountMetaFields, useDiscountMeta } from "@/components/shared/DiscountMetaFields";
+import { validateDiscountMeta } from "@/lib/utils/discount-utils";
 
 interface ReceiptProps {
   hospital: {
@@ -103,7 +107,9 @@ interface ReceiptProps {
     originalAmount?: number;
     discount?: number;
     discountAmount?: number;
+    discountName?: string;
     discountReason?: string;
+    discountDetails?: { name?: string; reason?: string; amount?: number };
     discountType?: string;
     discountValue?: number;
     totalPaidAmount?: number;
@@ -130,7 +136,7 @@ interface ReceiptProps {
   isLab?: boolean;
   labTests?: any[];
   onClose: () => void;
-  onConfirm?: () => Promise<void>;
+  onConfirm?: (discountMeta?: { discount: number; discountName: string; discountReason: string }) => Promise<void>;
   isBooking?: boolean;
 }
 
@@ -150,7 +156,7 @@ function ClinicalReceipt({ hospital: propHospital, patient, appointment, payment
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [hospital, setHospital] = React.useState(propHospital || defaultHospitalInfo);
   const [dataLoaded, setDataLoaded] = React.useState(true);
-  const { printWithHeader, setPrintWithHeader } = usePrintStore();
+  const { printWithHeader, setPrintWithHeader, showDiscountMeta, setShowDiscountMeta } = usePrintStore();
   const params = useParams();
   const getHospitalIdFromPath = () => {
     if (typeof window !== 'undefined') {
@@ -200,6 +206,27 @@ function ClinicalReceipt({ hospital: propHospital, patient, appointment, payment
   );
   const [customDiscount, setCustomDiscount] = React.useState<number>(initialDiscount);
   const [isEditingDiscount, setIsEditingDiscount] = React.useState(false);
+  const { user } = useAuthStore();
+  const initialDiscountName = String(
+    (payment as any).discountName ||
+    (payment as any).discountDetails?.name ||
+    (appointment as any).discountName ||
+    (appointment as any).discountDetails?.name ||
+    ""
+  ).trim();
+  const initialDiscountReason = String(
+    payment.discountReason ||
+    (payment as any).discountDetails?.reason ||
+    (appointment as any).discountReason ||
+    (appointment as any).discountDetails?.reason ||
+    ""
+  ).trim();
+  const {
+    discountName: customDiscountName,
+    setDiscountName: setCustomDiscountName,
+    discountReason: customDiscountReason,
+    setDiscountReason: setCustomDiscountReason,
+  } = useDiscountMeta(user?.name, initialDiscountName, initialDiscountReason);
 
   // Determine if any guardian/reference data exists to show the toggle
   const hasGuardianData = !!(appointment.guardianName || appointment.guardianRelation || appointment.guardianMobile || appointment.doctorReference || patient.guardianName || patient.guardianRelation || patient.guardianMobile || patient.doctorReference);
@@ -326,6 +353,8 @@ function ClinicalReceipt({ hospital: propHospital, patient, appointment, payment
           ...payment,
           date: resolvedDate,
           discount: effectiveDiscount,
+          discountName: effectiveDiscount > 0 ? customDiscountName.trim() : "",
+          discountReason: effectiveDiscount > 0 ? customDiscountReason.trim() : "",
           totalPaidAmount: totalPaidCalc,
           paidAmount: totalPaidCalc,
           remainingPaid: settlementPaidCalc,
@@ -338,6 +367,8 @@ function ClinicalReceipt({ hospital: propHospital, patient, appointment, payment
           ...appointment,
           date: resolvedDate,
           discount: effectiveDiscount,
+          discountName: effectiveDiscount > 0 ? customDiscountName.trim() : "",
+          discountReason: effectiveDiscount > 0 ? customDiscountReason.trim() : "",
           notes: patient.symptoms || appointment.notes,
         };
 
@@ -362,7 +393,8 @@ function ClinicalReceipt({ hospital: propHospital, patient, appointment, payment
               footerHtml,
               returnUrl: '#',
               showGuardianDetails,
-              printWithHeader
+              printWithHeader,
+              showDiscountMeta
             })
           : (isLab || receiptFormat === 'lab_receipt')
           ? generateLabReceiptHtml({
@@ -375,7 +407,8 @@ function ClinicalReceipt({ hospital: propHospital, patient, appointment, payment
               footerHtml,
               labTests: propLabTests || appointment.tests || [],
               showGuardianDetails,
-              printWithHeader
+              printWithHeader,
+              showDiscountMeta
             })
           : receiptFormat === 'opd_slip'
           ? generateOPDRegistrationSlipHtml({
@@ -387,7 +420,8 @@ function ClinicalReceipt({ hospital: propHospital, patient, appointment, payment
               headerHtml,
               footerHtml,
               showGuardianDetails,
-              printWithHeader
+              printWithHeader,
+              showDiscountMeta
             })
           : generateClinicalReceiptHtml({
               forceDetailed: true,
@@ -400,7 +434,8 @@ function ClinicalReceipt({ hospital: propHospital, patient, appointment, payment
               footerHtml,
               returnUrl: '#',
               showGuardianDetails,
-              printWithHeader
+              printWithHeader,
+              showDiscountMeta
             });
 
         // 2. Sanitize for iframe preview - thorough removal of navigation and print triggers
@@ -418,6 +453,29 @@ function ClinicalReceipt({ hospital: propHospital, patient, appointment, payment
               background: #fff !important;
               padding: 0 !important;
               margin: 0 !important;
+            }
+            @media screen {
+              html, body {
+                min-height: 280mm !important;
+                display: flex !important;
+                flex-direction: column !important;
+              }
+              .clinical-workspace {
+                flex: 1 1 auto !important;
+              }
+              .bill-wrapper {
+                flex: 1 1 auto !important;
+                min-height: 278mm !important;
+                display: flex !important;
+                flex-direction: column !important;
+                justify-content: space-between !important;
+              }
+              .receipt-container {
+                flex: 1 1 auto !important;
+              }
+              .footer-wrapper {
+                margin-top: auto !important;
+              }
             }
             
             /* Hide navigational junk */
@@ -451,9 +509,13 @@ function ClinicalReceipt({ hospital: propHospital, patient, appointment, payment
             .section-header { font-size: 11px !important; padding-bottom: 4px !important; border-bottom: 2px solid #334155 !important; }
             
             /* Print specific fixes */
-            @page { size: auto; margin: 5mm; }
+            @page { size: A4 portrait; margin: 5mm; }
             @media print {
-              html, body { height: auto !important; min-height: auto !important; }
+              html, body {
+                display: block !important;
+                height: 100% !important;
+                min-height: 100% !important;
+              }
               .receipt-container { padding: 0 5mm !important; min-height: auto !important; height: auto !important; }
               .section { page-break-inside: auto !important; }
               .section-header { -webkit-print-color-adjust: exact; }
@@ -468,7 +530,9 @@ function ClinicalReceipt({ hospital: propHospital, patient, appointment, payment
               .print-footer-spacer { margin-top: 0 !important; height: 125px !important; }
               ` : `
               .header-wrapper { position: relative !important; top: auto !important; left: auto !important; right: auto !important; width: 100% !important; page-break-inside: avoid !important; }
-              .footer-wrapper { position: relative !important; bottom: auto !important; left: auto !important; right: auto !important; width: 100% !important; margin-top: 15px !important; padding: 0 !important; box-sizing: border-box !important; background: white !important; page-break-inside: avoid !important; }
+              .clinical-workspace { min-height: 80px !important; padding-bottom: 110px !important; }
+              .bill-wrapper { min-height: 277mm !important; display: flex !important; flex-direction: column !important; justify-content: space-between !important; }
+              .footer-wrapper { position: fixed !important; bottom: 0 !important; left: 0 !important; right: 0 !important; width: 100% !important; margin-top: 0 !important; padding: 0 5mm 4mm 5mm !important; box-sizing: border-box !important; background: white !important; z-index: 1000 !important; page-break-inside: avoid !important; }
               .print-header-spacer, .print-footer-spacer, .footer-spacer { display: none !important; height: 0 !important; }
               `}
             }
@@ -502,6 +566,7 @@ function ClinicalReceipt({ hospital: propHospital, patient, appointment, payment
         // Adjust iframe height to content to prevent huge blank void in modal preview
         setTimeout(() => {
           if (iframeRef.current && iframeRef.current.contentDocument) {
+            iframeRef.current.style.height = 'auto';
             const scrollH = iframeRef.current.contentDocument.body.scrollHeight;
             if (scrollH > 100) {
               iframeRef.current.style.height = `${scrollH + 20}px`;
@@ -519,7 +584,7 @@ function ClinicalReceipt({ hospital: propHospital, patient, appointment, payment
         }
       }
     }
-  }, [hospital, patient, appointment, payment, dataLoaded, receiptFormat, printWithHeader, shouldPrintAfterUpdate, isOPDOrReg, showGuardianDetails, customDiscount]);
+  }, [hospital, patient, appointment, payment, dataLoaded, receiptFormat, printWithHeader, showDiscountMeta, shouldPrintAfterUpdate, isOPDOrReg, showGuardianDetails, customDiscount, customDiscountName, customDiscountReason]);
 
   const whatsAppButtonRef = React.useRef<WhatsAppSendButtonHandle>(null);
   const [isConfirming, setIsConfirming] = React.useState(false);
@@ -542,6 +607,11 @@ function ClinicalReceipt({ hospital: propHospital, patient, appointment, payment
   };
 
   const handlePrint = async () => {
+    const discErr = validateDiscountMeta(customDiscount, customDiscountName);
+    if (discErr) {
+      toast.error(discErr);
+      return;
+    }
     if (onConfirm) {
       try {
         setIsConfirming(true);
@@ -552,7 +622,11 @@ function ClinicalReceipt({ hospital: propHospital, patient, appointment, payment
             console.warn("[Auto WhatsApp] Receipt send error:", e);
           }
         }
-        await onConfirm();
+        await onConfirm({
+          discount: customDiscount,
+          discountName: customDiscountName.trim(),
+          discountReason: customDiscountReason.trim(),
+        });
         setShouldPrintAfterUpdate(true);
       } catch (err) {
         console.error("Confirmation failed", err);
@@ -668,8 +742,8 @@ Thank you for choosing ${currentHospitalName}. Stay Healthy.`
             </div>
           </div>
 
-          {/* Options Row - Horizontally Scrollable on Mobile */}
-          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-0.5 w-full">
+          {/* Options Row - Wrap cleanly without clipping controls */}
+          <div className="flex flex-wrap items-center gap-2 py-0.5 w-full">
             <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 shrink-0">
               {isLab ? (
                 <>
@@ -747,6 +821,28 @@ Thank you for choosing ${currentHospitalName}. Stay Healthy.`
               </button>
             )}
 
+            {(customDiscount > 0 || Boolean(customDiscountName.trim() || customDiscountReason.trim())) && (
+              <button
+                type="button"
+                onClick={() => setShowDiscountMeta(!showDiscountMeta)}
+                title={showDiscountMeta ? 'Hide Discount Name & Reason from receipt' : 'Show Discount Name & Reason on receipt'}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[9px] sm:text-[10px] font-bold uppercase tracking-wider transition-all select-none shrink-0 whitespace-nowrap ${
+                  showDiscountMeta
+                    ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                    : 'bg-slate-50 border-slate-200 text-slate-400 hover:bg-slate-100'
+                }`}
+              >
+                <span className={`w-5 h-3 rounded-full relative inline-flex items-center transition-colors ${
+                  showDiscountMeta ? 'bg-amber-500' : 'bg-slate-300'
+                }`}>
+                  <span className={`absolute w-2 h-2 bg-white rounded-full shadow transition-transform ${
+                    showDiscountMeta ? 'translate-x-2.5' : 'translate-x-0.5'
+                  }`} />
+                </span>
+                <span>Discount Info</span>
+              </button>
+            )}
+
             <div className="flex items-center gap-1.5 px-2 py-0.5 bg-amber-50/80 border border-amber-200/80 rounded-lg text-[9px] sm:text-[10px] font-bold shrink-0 whitespace-nowrap">
               <Tag size={12} className="text-amber-600" />
               <span className="text-amber-800 uppercase tracking-wider font-extrabold hidden sm:inline">Discount:</span>
@@ -798,6 +894,20 @@ Thank you for choosing ${currentHospitalName}. Stay Healthy.`
               })()}
             </div>
           </div>
+
+          {customDiscount > 0 && (
+            <div className="pt-1 border-t border-slate-100 w-full">
+              <DiscountMetaFields
+                variant="compact"
+                discountAmount={customDiscount}
+                discountName={customDiscountName}
+                onDiscountNameChange={setCustomDiscountName}
+                discountReason={customDiscountReason}
+                onDiscountReasonChange={setCustomDiscountReason}
+                alwaysVisible={false}
+              />
+            </div>
+          )}
           
           {onConfirm && (
             <div className="w-full">

@@ -76,6 +76,8 @@ export const ipdService = {
     vitals?: any;
     amount?: number;
     discount?: number;
+    discountName?: string;
+    discountReason?: string;
     paymentMethod?: string;
     paymentStatus?: string;
     paymentDetails?: any;
@@ -564,7 +566,10 @@ export const ipdService = {
   applyDiscount: (data: {
     admissionId: string;
     amount: number;
-    reason: string;
+    discountName?: string;
+    name?: string;
+    reason?: string;
+    discountReason?: string;
   }) =>
     apiClient<any>(IPD_ENDPOINTS.BILLING.DISCOUNT, {
       method: "POST",

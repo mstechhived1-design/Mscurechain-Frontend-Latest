@@ -1,7 +1,11 @@
+'use client';
+
 import React from 'react';
 import { format } from 'date-fns';
 import MainHeader from '../printers/MainHeader';
 import MainFooter from '../printers/MainFooter';
+import { formatDiscountMetaText } from '@/lib/utils/discount-utils';
+import { usePrintStore } from '@/stores/printStore';
 
 interface IPDLedgerDocumentProps {
     summary: any;
@@ -10,6 +14,7 @@ interface IPDLedgerDocumentProps {
 }
 
 const IPDLedgerDocument: React.FC<IPDLedgerDocumentProps> = ({ summary, hospitalDetails, admission }) => {
+    const showDiscountMeta = usePrintStore((state) => state.showDiscountMeta);
     // Determine components
     const patientName = admission?.patient?.name || summary?.patientName || "Unknown Patient";
     const admissionId = admission?.admissionId || summary?.admissionId || "N/A";
@@ -49,6 +54,8 @@ const IPDLedgerDocument: React.FC<IPDLedgerDocumentProps> = ({ summary, hospital
     const totalCharges = doctorTotal + labTotal + pharmaTotal + otherTotal + bedTotal;
     const totalDeposits = financials.totalAdvance || 0;
     const discount = financials.discount || 0;
+    const discountName = financials.discountName || financials.discountDetails?.name || admission?.discountDetails?.name || '';
+    const discountReason = financials.discountReason || financials.discountDetails?.reason || admission?.discountDetails?.reason || '';
     const returnCredits = financials.returnCredits || 0;
     
     // Use the backend's exact balance if available, otherwise fallback to calculation
@@ -363,12 +370,20 @@ const IPDLedgerDocument: React.FC<IPDLedgerDocumentProps> = ({ summary, hospital
                             <span className="text-[#dc2626] font-bold">₹ {returnCredits.toLocaleString()}</span>
                         </div>
                     )}
-                    {discount > 0 && (
-                        <div className="flex justify-between p-2.5 border-b border-[#e2e8f0] text-[11px]">
-                            <span className="text-[#475569] font-semibold">(-) Discount Amount</span>
-                            <span className="text-[#dc2626] font-bold">₹ {discount.toLocaleString()}</span>
-                        </div>
-                    )}
+                    {discount > 0 && (() => {
+                        const dMeta = showDiscountMeta ? formatDiscountMetaText(discountName, discountReason) : '';
+                        return (
+                            <div className="p-2.5 border-b border-[#e2e8f0] text-[11px]">
+                                <div className="flex justify-between">
+                                    <span className="text-[#475569] font-semibold">(-) Discount Amount</span>
+                                    <span className="text-[#dc2626] font-bold">₹ {discount.toLocaleString()}</span>
+                                </div>
+                                {dMeta && (
+                                    <div className="text-[9.5px] text-[#1e293b] mt-0.5 font-bold whitespace-pre-line">{dMeta}</div>
+                                )}
+                            </div>
+                        );
+                    })()}
                     {admissionAdvance > 0 && (
                         <div className="flex justify-between p-2.5 border-b border-[#e2e8f0] text-[11px]">
                             <span className="text-[#475569] font-semibold">(-) Advance at Admission</span>

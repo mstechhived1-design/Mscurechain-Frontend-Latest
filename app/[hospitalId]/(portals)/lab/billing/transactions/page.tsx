@@ -15,7 +15,7 @@ import { formatPatientNameWithPrefix, formatPatientDisplayName } from '@/lib/uti
 import { usePrintStore } from '@/stores/printStore';
 
 function TransactionsPage() {
-    const { showHonorificInReceipts, setShowHonorificInReceipts } = usePrintStore();
+    const { showHonorificInReceipts, setShowHonorificInReceipts, showDiscountMeta, setShowDiscountMeta } = usePrintStore();
     const [bills, setBills] = useState<BillResponse[]>([]);
     const [loading, setLoading] = useState(true);
     const [exporting, setExporting] = useState(false);
@@ -832,7 +832,7 @@ Thank you for choosing ${hospName}. Stay Healthy.`;
                                 </div>
                             </div>
 
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                                 {/* Title / Honorific Toggle Button */}
                                 <button
                                     type="button"
@@ -846,6 +846,21 @@ Thank you for choosing ${hospName}. Stay Healthy.`;
                                 >
                                     Title: {showHonorificInReceipts ? 'ON' : 'OFF'}
                                 </button>
+
+                                {((selectedBill.discount || 0) > 0 || Boolean((selectedBill as any).discountName || (selectedBill as any).discountReason)) && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowDiscountMeta(!showDiscountMeta)}
+                                        title={showDiscountMeta ? 'Hide discount name & reason in receipt' : 'Show discount name & reason in receipt'}
+                                        className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider border transition-all ${
+                                            showDiscountMeta
+                                                ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                                                : 'bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-300 dark:border-gray-600 hover:bg-gray-100'
+                                        }`}
+                                    >
+                                        Discount Info: {showDiscountMeta ? 'ON' : 'OFF'}
+                                    </button>
+                                )}
 
                                 <button
                                     onClick={() => setShowPreview(false)}

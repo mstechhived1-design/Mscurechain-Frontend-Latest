@@ -16,6 +16,8 @@ import { LabSampleService } from '@/lib/integrations/services/labSample.service'
 import { invalidateCachePattern } from '@/lib/integrations/api/apiClient';
 import { patientService } from '@/lib/integrations/services/patient.service';
 import { useTenantLink } from '@/hooks/useTenantLink';
+import { DiscountMetaFields, useDiscountMeta } from '@/components/shared/DiscountMetaFields';
+import { validateDiscountMeta } from '@/lib/utils/discount-utils';
 
 function HelpdeskLabBillingCheckoutPage() {
     const router = useRouter();
@@ -211,6 +213,12 @@ function HelpdeskLabBillingCheckoutPage() {
     const [selectedTests, setSelectedTests] = useState<BillItem[]>([]);
     const [discount, setDiscount] = useState<number>(0);
     const [discountType, setDiscountType] = useState<'rupees' | 'percent'>('rupees');
+    const {
+        discountName,
+        setDiscountName,
+        discountReason,
+        setDiscountReason,
+    } = useDiscountMeta(user?.name);
     const [paidAmount, setPaidAmount] = useState<number>(0);
     const [paymentMode, setPaymentMode] = useState<'Cash' | 'UPI' | 'Card' | 'Mixed'>('Cash');
     const [mixedPayments, setMixedPayments] = useState({ cash: 0, card: 0, upi: 0 });
@@ -225,6 +233,8 @@ function HelpdeskLabBillingCheckoutPage() {
         if (discount < 0) newErrors.discount = "Invalid discount";
         else if (discountType === 'percent' && discount > 100) newErrors.discount = "Cannot exceed 100%";
         else if (discountType === 'rupees' && discount > totalAmount) newErrors.discount = "Exceeds total";
+        const discErr = validateDiscountMeta(discountAmount, discountName);
+        if (discErr) newErrors.discountName = discErr;
         if (paidAmount < 0) newErrors.paidAmount = "Invalid paid amount";
 
         if (paymentMode === 'Mixed') {
@@ -236,7 +246,7 @@ function HelpdeskLabBillingCheckoutPage() {
         return Object.keys(newErrors).length === 0;
     };
 
-    React.useEffect(() => { validate(); }, [patient, discount, discountType, paidAmount, paymentMode, mixedPayments, selectedTests]);
+    React.useEffect(() => { validate(); }, [patient, discount, discountType, discountName, paidAmount, paymentMode, mixedPayments, selectedTests]);
 
     const totalAmount = selectedTests.reduce((sum, item) => sum + item.price, 0);
     const discountAmount = discountType === 'percent'
@@ -279,12 +289,21 @@ function HelpdeskLabBillingCheckoutPage() {
             toast.error('Fill patient details and select tests');
             return;
         }
+        const discountErr = validateDiscountMeta(discountAmount, discountName);
+        if (discountErr) {
+            toast.error(discountErr);
+            return;
+        }
 
         setLoading(true);
         try {
             if (sampleId) {
                 const res = await LabSampleService.finalizeOrder(sampleId, {
                     totalAmount: finalAmount,
+                    discount: discountAmount,
+                    discountAmount,
+                    discountName: discountAmount > 0 ? discountName.trim() : undefined,
+                    discountReason: discountAmount > 0 ? (discountReason.trim() || undefined) : undefined,
                     items: selectedTests,
                     patientDetails: patient
                 });
@@ -298,6 +317,8 @@ function HelpdeskLabBillingCheckoutPage() {
                     items: selectedTests,
                     totalAmount,
                     discount: discountAmount,
+                    discountName: discountAmount > 0 ? discountName.trim() : undefined,
+                    discountReason: discountAmount > 0 ? (discountReason.trim() || undefined) : undefined,
                     discountType,
                     discountInput: discount,
                     finalAmount,
@@ -317,6 +338,8 @@ function HelpdeskLabBillingCheckoutPage() {
                     items: selectedTests,
                     totalAmount,
                     discount: discountAmount,
+                    discountName: discountAmount > 0 ? discountName.trim() : undefined,
+                    discountReason: discountAmount > 0 ? (discountReason.trim() || undefined) : undefined,
                     finalAmount,
                     paidAmount,
                     balance,
@@ -640,6 +663,16 @@ function HelpdeskLabBillingCheckoutPage() {
                                     )}
                                 </div>
                                 {errors.discount && <p className="text-[10px] text-rose-500">{errors.discount}</p>}
+                                <DiscountMetaFields
+                                    discountAmount={discountAmount}
+                                    discountName={discountName}
+                                    onDiscountNameChange={setDiscountName}
+                                    discountReason={discountReason}
+                                    onDiscountReasonChange={setDiscountReason}
+                                    alwaysVisible={true}
+                                    disabled={!!generatedBill}
+                                    className="pt-1"
+                                />
                             </div>
 
                             <div className="bg-teal-50 dark:bg-teal-950/20 p-5 rounded-2xl border border-teal-100 dark:border-teal-900/30">

@@ -6,3 +6,4 @@ import DoctorPharmaRevenuePage from '@/app/[hospitalId]/(portals)/hospital-admin
 export default function PharmacyPharmaRevenuePage() {
   return <DoctorPharmaRevenuePage />;
 }
+

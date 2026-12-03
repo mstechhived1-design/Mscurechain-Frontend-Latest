@@ -49,7 +49,7 @@ import { formatPatientNameWithPrefix, formatPatientDisplayName, getHospitalHonor
 
 const TransactionsPage = () => {
     const { user } = useAuthStore();
-    const { printWithHeader, setPrintWithHeader, showHonorificInReceipts, setShowHonorificInReceipts } = usePrintStore();
+    const { printWithHeader, setPrintWithHeader, showHonorificInReceipts, setShowHonorificInReceipts, showDiscountMeta, setShowDiscountMeta } = usePrintStore();
     const [bills, setBills] = useState<PharmacyBill[]>([]);
     const [stats, setStats] = useState<PharmacyDashboardStats | null>(null);
     const [loading, setLoading] = useState(true);
@@ -1274,6 +1274,25 @@ Thank you for choosing ${hospName}. Stay Healthy.`;
                                             showHonorificInReceipts ? 'bg-teal-200 text-teal-800' : 'bg-gray-200 text-gray-500'
                                         }`}>{showHonorificInReceipts ? 'ON' : 'OFF'}</span>
                                     </button>
+
+                                    {/* Discount Name & Reason Toggle */}
+                                    {((selectedBill?.paymentSummary?.discount || 0) > 0 || Boolean((selectedBill as any)?.paymentSummary?.discountName || (selectedBill as any)?.paymentSummary?.discountReason || (selectedBill as any)?.discountName || (selectedBill as any)?.discountReason)) && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowDiscountMeta(!showDiscountMeta)}
+                                            className={`flex items-center gap-1.5 px-3 py-1.5 border rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                                                showDiscountMeta
+                                                    ? 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100 dark:bg-amber-900/30'
+                                                    : 'bg-gray-100 text-gray-500 border-gray-200 hover:bg-gray-200'
+                                            }`}
+                                            title={showDiscountMeta ? 'Discount Name & Reason: Visible' : 'Discount Name & Reason: Hidden'}
+                                        >
+                                            <span>Discount Info</span>
+                                            <span className={`ml-0.5 px-1.5 py-0.5 rounded text-[9px] font-black ${
+                                                showDiscountMeta ? 'bg-amber-200 text-amber-900' : 'bg-gray-200 text-gray-500'
+                                            }`}>{showDiscountMeta ? 'ON' : 'OFF'}</span>
+                                        </button>
+                                    )}
 
                                     {/* Manual WhatsApp Button */}
                                     {selectedBill && (

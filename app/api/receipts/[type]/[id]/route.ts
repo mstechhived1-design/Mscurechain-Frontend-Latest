@@ -9,6 +9,7 @@ import {
   generateAddBillsReceiptHtml,
 } from "@/lib/print-utils";
 import { generateDischargeSummaryHTML } from "@/lib/utils/print-discharge-summary";
+import { formatDiscountMetaHtml } from "@/lib/utils/discount-utils";
 
 const RAILWAY_BACKEND_DEFAULT = "https://mscurechain-backend-latest-production.up.railway.app/api";
 let rawBackend =
@@ -240,6 +241,14 @@ export async function GET(
   </table>
 
   <div class="total-box">
+    ${(billData.paymentSummary?.discount || 0) > 0 ? (() => {
+      const pDisc = billData.paymentSummary?.discount || 0;
+      const pMeta = formatDiscountMetaHtml(
+        billData.paymentSummary?.discountName || billData.discountName,
+        billData.paymentSummary?.discountReason || billData.discountReason
+      );
+      return `<div style="font-size: 11px; font-weight: 700; color: #1e293b; margin-bottom: 4px;">Discount: -₹${Number(pDisc).toFixed(2)}${pMeta ? `<div style="font-size: 10px; font-weight: 700; color: #1e293b; margin-top: 2px;">${pMeta}</div>` : ""}</div>`;
+    })() : ""}
     Grand Total: ₹${billData.paymentSummary?.grandTotal || billData.totalAmount || 0}
   </div>
 

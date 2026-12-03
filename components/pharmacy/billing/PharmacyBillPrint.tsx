@@ -6,6 +6,7 @@ import MainHeader from '@/components/printers/MainHeader';
 import MainFooter from '@/components/printers/MainFooter';
 import { usePrintStore } from '@/stores/printStore';
 import { formatPatientNameWithPrefix } from '@/lib/utils/name-utils';
+import { formatDiscountMetaText } from '@/lib/utils/discount-utils';
 
 export interface ShopDetails {
     name: string;
@@ -29,6 +30,7 @@ interface PharmacyBillPrintProps {
  * Matches the requested image styling exactly and fixes the "blank page" print issue.
  */
 const PharmacyBillPrint: React.FC<PharmacyBillPrintProps> = ({ billData, shopDetails }) => {
+    const showDiscountMeta = usePrintStore((state) => state.showDiscountMeta);
     // Primary Brand Colors from image
     const primaryColor = '#112d42';
     const secondaryColor = '#4b5563';
@@ -516,10 +518,28 @@ const PharmacyBillPrint: React.FC<PharmacyBillPrintProps> = ({ billData, shopDet
                         <span style={styles.calcValue}>₹{(billData.paymentSummary.subtotal || 0).toFixed(2)}</span>
                     </div>
                     {/* Discount applied to MRP */}
-                    <div style={styles.calcRow}>
-                        <span>Discount:</span>
-                        <span style={styles.calcValue}>-₹{(billData.paymentSummary.discount || 0).toFixed(2)}</span>
-                    </div>
+                    {(() => {
+                        const dAmt = billData.paymentSummary.discount || 0;
+                        const dMeta = (dAmt > 0 && showDiscountMeta)
+                            ? formatDiscountMetaText(
+                                billData.paymentSummary.discountName || (billData as any).discountName,
+                                billData.paymentSummary.discountReason || (billData as any).discountReason
+                              )
+                            : '';
+                        return (
+                            <div style={{ marginBottom: '4px' }}>
+                                <div style={styles.calcRow}>
+                                    <span>Discount:</span>
+                                    <span style={styles.calcValue}>-₹{dAmt.toFixed(2)}</span>
+                                </div>
+                                {dMeta && (
+                                    <div style={{ fontSize: '9px', color: textMain, fontWeight: 700, textAlign: 'right', marginTop: '-2px', whiteSpace: 'pre-line' }}>
+                                        {dMeta}
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })()}
                     {/* Base price = MRP minus extracted GST */}
                     <div style={styles.calcRow}>
                         <span>Base Price (Excl. GST):</span>

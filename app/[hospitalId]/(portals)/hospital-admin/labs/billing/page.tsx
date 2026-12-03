@@ -22,6 +22,8 @@ import {
     Stethoscope
 } from 'lucide-react';
 import { formatPatientNameWithPrefix } from '@/lib/utils/name-utils';
+import { DiscountMetaFields, useDiscountMeta } from '@/components/shared/DiscountMetaFields';
+import { validateDiscountMeta } from '@/lib/utils/discount-utils';
 
 function HospitalAdminLabBillingPage() {
     const router = useRouter();
@@ -73,6 +75,12 @@ function HospitalAdminLabBillingPage() {
 
     const [selectedTests, setSelectedTests] = useState<BillItem[]>([]);
     const [discount, setDiscount] = useState<number>(0);
+    const {
+        discountName,
+        setDiscountName,
+        discountReason,
+        setDiscountReason,
+    } = useDiscountMeta(user?.name);
     const [paidAmount, setPaidAmount] = useState<number>(0);
     const [paymentMode, setPaymentMode] = useState<'Cash' | 'UPI' | 'Card' | 'Mixed'>('Cash');
     const [mixedPayments, setMixedPayments] = useState({ cash: 0, card: 0, upi: 0 });
@@ -108,6 +116,11 @@ function HospitalAdminLabBillingPage() {
             toast.error('Patient identity and protocol selection required');
             return;
         }
+        const discountErr = validateDiscountMeta(discount, discountName);
+        if (discountErr) {
+            toast.error(discountErr);
+            return;
+        }
 
         setLoading(true);
         try {
@@ -116,6 +129,8 @@ function HospitalAdminLabBillingPage() {
                 items: selectedTests,
                 totalAmount,
                 discount,
+                discountName: discount > 0 ? discountName.trim() : undefined,
+                discountReason: discount > 0 ? (discountReason.trim() || undefined) : undefined,
                 finalAmount,
                 paidAmount,
                 balance,
@@ -303,7 +318,7 @@ function HospitalAdminLabBillingPage() {
                                 <span className="text-[10px] font-black text-gray-500 uppercase tracking-[0.3em]">Gross Quantum</span>
                                 <span className="text-xl font-black tracking-tighter text-gray-400">₹{totalAmount.toLocaleString()}</span>
                             </div>
-                            <div className="space-y-2">
+                            <div className="space-y-3">
                                 <span className="text-[10px] font-black text-gray-500 uppercase tracking-[0.3em]">Incentive Discount</span>
                                 <div className="relative">
                                     <input
@@ -314,6 +329,15 @@ function HospitalAdminLabBillingPage() {
                                         onChange={e => setDiscount(parseFloat(e.target.value) || 0)}
                                     />
                                 </div>
+                                <DiscountMetaFields
+                                    variant="dark"
+                                    discountAmount={discount}
+                                    discountName={discountName}
+                                    onDiscountNameChange={setDiscountName}
+                                    discountReason={discountReason}
+                                    onDiscountReasonChange={setDiscountReason}
+                                    alwaysVisible={true}
+                                />
                             </div>
                         </div>
 

@@ -42,6 +42,9 @@ import { hospitalAdminService } from '@/lib/integrations/services/hospitalAdmin.
 import { generateClinicalReceiptHtml, computeAgeFromDob } from "@/lib/print-utils";
 import { formatDoctorName, formatPatientNameWithPrefix, formatPatientDisplayName, GUARDIAN_RELATIONS, HONORIFIC_OPTIONS, getHospitalHonorificOptions, getHospitalHonorificItems, addHospitalCustomHonorific, cleanHonorificPrefix } from "@/lib/utils/name-utils";
 import ClinicalReceipt from "@/components/helpdesk/ClinicalReceipt";
+import { useAuthStore } from "@/stores/authStore";
+import { DiscountMetaFields, useDiscountMeta } from "@/components/shared/DiscountMetaFields";
+import { validateDiscountMeta } from "@/lib/utils/discount-utils";
 
 export default function AppointmentBooking() {
     const router = useRouter();
@@ -90,6 +93,14 @@ export default function AppointmentBooking() {
     const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'upi' | 'mixed'>('cash');
     const [discountAmount, setDiscountAmount] = useState('0');
     const [discountType, setDiscountType] = useState<'flat' | 'percentage'>('flat');
+    const { user } = useAuthStore();
+    const {
+        discountName,
+        setDiscountName,
+        discountReason,
+        setDiscountReason,
+        resetDiscountMeta,
+    } = useDiscountMeta(user?.name || profile?.name);
     const [mixedPayments, setMixedPayments] = useState({ cash: '', card: '', upi: '' });
     const [paymentStatus, setPaymentStatus] = useState<'paid' | 'unpaid'>('paid');
     const [sendToDoctor, setSendToDoctor] = useState(true);
@@ -473,6 +484,9 @@ export default function AppointmentBooking() {
                     if (draft.paymentStatus) setPaymentStatus(draft.paymentStatus);
                     if (draft.discountAmount !== undefined) setDiscountAmount(draft.discountAmount);
                     if (draft.discountType) setDiscountType(draft.discountType);
+                    if (draft.discountName !== undefined || draft.discountReason !== undefined) {
+                        resetDiscountMeta(draft.discountName, draft.discountReason);
+                    }
                     if (draft.mixedPayments) setMixedPayments(draft.mixedPayments);
                     if (draft.customClinicalFee !== undefined) setCustomClinicalFee(draft.customClinicalFee);
                     if (draft.confirmedHonorific) setConfirmedHonorific(draft.confirmedHonorific);
@@ -489,7 +503,7 @@ export default function AppointmentBooking() {
         } finally {
             setIsDraftLoaded(true);
         }
-    }, [loading, profile, doctors, patientIdFromQuery, isDraftLoaded, getDraftKey]);
+    }, [loading, profile, doctors, patientIdFromQuery, isDraftLoaded, getDraftKey, resetDiscountMeta]);
 
     // Auto-Save Effect
     useEffect(() => {
@@ -529,6 +543,8 @@ export default function AppointmentBooking() {
                 paymentStatus,
                 discountAmount,
                 discountType,
+                discountName,
+                discountReason,
                 mixedPayments,
                 customClinicalFee,
                 confirmedHonorific,
@@ -562,6 +578,8 @@ export default function AppointmentBooking() {
         paymentStatus,
         discountAmount,
         discountType,
+        discountName,
+        discountReason,
         mixedPayments,
         customClinicalFee,
         confirmedHonorific,
@@ -596,6 +614,7 @@ export default function AppointmentBooking() {
         setPaymentStatus('paid');
         setDiscountAmount('0');
         setDiscountType('flat');
+        resetDiscountMeta();
         setMixedPayments({ cash: '', card: '', upi: '' });
         setCustomClinicalFee('0');
         setConfirmedHonorific("");
@@ -809,6 +828,10 @@ export default function AppointmentBooking() {
                             if (apt.discountType || apt.payment?.discountType) {
                                 setDiscountType(apt.discountType || apt.payment?.discountType);
                             }
+                            resetDiscountMeta(
+                                apt.discountName || apt.payment?.discountName || apt.discountDetails?.name || '',
+                                apt.discountReason || apt.payment?.discountReason || apt.discountDetails?.reason || ''
+                            );
 
                             if (apt.type) {
                                 setAppointmentType(apt.type.toLowerCase() === 'ipd' ? 'consultation' : apt.type);
@@ -855,7 +878,7 @@ export default function AppointmentBooking() {
             }
         };
         init();
-    }, [patientIdFromQuery, registrationTypeFromQuery]);
+    }, [patientIdFromQuery, registrationTypeFromQuery, resetDiscountMeta]);
 
     useEffect(() => {
         if (selectedPatient?.vitals) {
@@ -1164,6 +1187,16 @@ export default function AppointmentBooking() {
     const handleBooking = async (isDetailedReceipt: boolean = false) => {
         if (!selectedPatient) { toast.error("Select a patient object"); return; }
         if (!selectedDoctor) { toast.error("Select a physician"); return; }
+
+        const previewBaseAmount = registrationType === 'IPD' ? parseFloat(ipdFee || '0') : parseFloat(customClinicalFee || '0');
+        const previewDiscountVal = parseFloat(discountAmount || '0');
+        const previewCalcDiscount = discountType === 'percentage' ? (previewBaseAmount * previewDiscountVal / 100) : previewDiscountVal;
+        const discountErr = validateDiscountMeta(previewCalcDiscount, discountName);
+        if (discountErr) {
+            toast.error(discountErr);
+            return;
+        }
+
         if (!isBookingValid()) {
             if (paymentMethod === 'mixed') {
                 const baseAmount = registrationType === 'IPD' ? parseFloat(ipdFee || '0') : parseFloat(customClinicalFee || '0');
@@ -1308,7 +1341,10 @@ export default function AppointmentBooking() {
                 guardianMobile: additionalDetails.guardianMobile,
                 doctorReference: additionalDetails.doctorReference,
                 appointmentId: 'PENDING',
-                tokenNo: estimatedToken
+                tokenNo: estimatedToken,
+                discount: discount,
+                discountName: discount > 0 ? discountName.trim() : '',
+                discountReason: discount > 0 ? discountReason.trim() : '',
             },
             payment: {
                 amount: finalAmount,
@@ -1317,6 +1353,8 @@ export default function AppointmentBooking() {
                 fee: baseAmount,
                 discount: discount,
                 discountAmount: discount,
+                discountName: discount > 0 ? discountName.trim() : '',
+                discountReason: discount > 0 ? discountReason.trim() : '',
                 discountType: discountType,
                 discountValue: parseFloat(discountAmount || '0'),
                 totalPaidAmount: paymentStatus === 'paid' ? finalAmount : 0,
@@ -1340,7 +1378,7 @@ export default function AppointmentBooking() {
         setShowReceiptPreview(true);
     };
 
-    const executeBooking = async () => {
+    const executeBooking = async (overrideMeta?: { discount?: number; discountName?: string; discountReason?: string }) => {
         try {
             setSubmitting(true);
             const backendPaymentStatus = paymentStatus === 'unpaid' ? 'pending' : 'paid';
@@ -1348,7 +1386,16 @@ export default function AppointmentBooking() {
 
             const baseAmount = registrationType === 'IPD' ? parseFloat(ipdFee || '0') : parseFloat(customClinicalFee || '0');
             const discountValue = parseFloat(discountAmount || '0');
-            const discount = discountType === 'percentage' ? (baseAmount * discountValue / 100) : discountValue;
+            const defaultDiscount = discountType === 'percentage' ? (baseAmount * discountValue / 100) : discountValue;
+            const discount = overrideMeta?.discount !== undefined ? Number(overrideMeta.discount) : defaultDiscount;
+            const effectiveDiscountName = (overrideMeta?.discountName !== undefined ? overrideMeta.discountName : discountName).trim();
+            const effectiveDiscountReason = (overrideMeta?.discountReason !== undefined ? overrideMeta.discountReason : discountReason).trim();
+            const discountErr = validateDiscountMeta(discount, effectiveDiscountName);
+            if (discountErr) {
+                toast.error(discountErr);
+                setSubmitting(false);
+                return;
+            }
             const finalAmount = Math.max(0, baseAmount - discount);
 
             // Handle Edit Mode execution
@@ -1378,6 +1425,8 @@ export default function AppointmentBooking() {
                     amount: finalAmount,
                     discount: discount,
                     discountType: discountType,
+                    discountName: discount > 0 ? effectiveDiscountName : undefined,
+                    discountReason: discount > 0 ? (effectiveDiscountReason || undefined) : undefined,
                     type: appointmentType,
                     bloodGroup: (selectedPatient.bloodGroup && selectedPatient.bloodGroup !== 'N/A') ? selectedPatient.bloodGroup : undefined,
                     address: selectedPatient.address || selectedPatient.profile?.address,
@@ -1469,9 +1518,14 @@ export default function AppointmentBooking() {
                 type: registrationType === 'IPD' ? 'IPD' : appointmentType,
                 amount: finalAmount,
                 discount: discount,
+                discountName: discount > 0 ? effectiveDiscountName : undefined,
+                discountReason: discount > 0 ? (effectiveDiscountReason || undefined) : undefined,
                 paymentStatus: registrationType === 'IPD' ? backendPaymentStatus : payload.paymentStatus,
                 payment: {
                     amount: finalAmount,
+                    discount: discount,
+                    discountName: discount > 0 ? effectiveDiscountName : undefined,
+                    discountReason: discount > 0 ? (effectiveDiscountReason || undefined) : undefined,
                     paymentMethod: paymentMethod,
                     paymentStatus: registrationType === 'IPD' ? backendPaymentStatus : payload.paymentStatus,
                     paymentDetails: paymentMethod === 'mixed' ? mixedPayments : undefined
@@ -1510,6 +1564,8 @@ export default function AppointmentBooking() {
                     },
                     amount: finalAmount,
                     discount: discount,
+                    discountName: discount > 0 ? effectiveDiscountName : undefined,
+                    discountReason: discount > 0 ? (effectiveDiscountReason || undefined) : undefined,
                     paymentMethod: paymentMethod,
                     paymentStatus: backendPaymentStatus,
                     paymentDetails: paymentMethod === 'mixed' ? mixedPayments : undefined
@@ -2540,6 +2596,20 @@ export default function AppointmentBooking() {
                                     </div>
 
                                     {/* Final Amount & Discount Confirmation */}
+                                    <DiscountMetaFields
+                                        variant="dark"
+                                        discountAmount={(() => {
+                                            const baseAmount = registrationType === 'IPD' ? parseFloat(ipdFee || '0') : parseFloat(customClinicalFee || '0');
+                                            const discountNum = parseFloat(discountAmount || '0');
+                                            return discountType === 'percentage' ? (baseAmount * discountNum / 100) : discountNum;
+                                        })()}
+                                        discountName={discountName}
+                                        onDiscountNameChange={setDiscountName}
+                                        discountReason={discountReason}
+                                        onDiscountReasonChange={setDiscountReason}
+                                        alwaysVisible={true}
+                                    />
+
                                     {(() => {
                                         const baseAmount = registrationType === 'IPD' ? parseFloat(ipdFee || '0') : parseFloat(customClinicalFee || '0');
                                         const discountNum = parseFloat(discountAmount || '0');

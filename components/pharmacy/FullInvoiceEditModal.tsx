@@ -27,6 +27,9 @@ import { doctorService } from "@/lib/integrations/services/doctor.service";
 import { PharmacyBillingService } from "@/lib/integrations/services/pharmacyBilling.service";
 import { cleanHonorificPrefix, getHospitalHonorificItems } from "@/lib/utils/name-utils";
 import { clearApiCache } from "@/lib/integrations/api/apiClient";
+import { useAuthStore } from "@/stores/authStore";
+import { DiscountMetaFields, useDiscountMeta } from "@/components/shared/DiscountMetaFields";
+import { validateDiscountMeta } from "@/lib/utils/discount-utils";
 
 interface FullInvoiceEditModalProps {
   isOpen: boolean;
@@ -43,6 +46,7 @@ export default function FullInvoiceEditModal({
   hospitalId,
   onSuccess,
 }: FullInvoiceEditModalProps) {
+  const { user } = useAuthStore();
   const [submitting, setSubmitting] = useState(false);
 
   // 12-Hour AM/PM Date & Time states
@@ -68,6 +72,14 @@ export default function FullInvoiceEditModal({
   const [paymentStatus, setPaymentStatus] = useState("PAID");
   const [paidAmount, setPaidAmount] = useState<number>(0);
   const [balanceDue, setBalanceDue] = useState<number>(0);
+  const [discount, setDiscount] = useState<number>(0);
+  const {
+    discountName,
+    setDiscountName,
+    discountReason,
+    setDiscountReason,
+    resetDiscountMeta,
+  } = useDiscountMeta(user?.name || (user as any)?.shopName);
 
   // Mixed Payments Breakdown state
   const [mixedPayments, setMixedPayments] = useState<{ cash: number; upi: number; card: number }>({
@@ -166,6 +178,13 @@ export default function FullInvoiceEditModal({
       setPaidAmount(paidVal);
       setBalanceDue(Math.round(Math.max(0, grandTotal - paidVal) * 100) / 100);
 
+      const existingDiscount = Math.round(Number(bill.paymentSummary?.discount ?? bill.discountTotal ?? bill.discount ?? 0) * 100) / 100;
+      setDiscount(existingDiscount);
+      resetDiscountMeta(
+        bill.paymentSummary?.discountName || bill.discountName || bill.discountDetails?.name || "",
+        bill.paymentSummary?.discountReason || bill.discountReason || bill.discountDetails?.reason || ""
+      );
+
       // Mixed payments split
       const pd = bill.paymentSummary?.paymentDetails || (bill as any).paymentDetails || {};
       setMixedPayments({
@@ -219,7 +238,27 @@ export default function FullInvoiceEditModal({
 
   // Live calculation of totals
   const subTotal = Math.round(items.reduce((sum, it) => sum + (Number(it.amount) || 0), 0) * 100) / 100;
-  const netPayable = Math.round(subTotal);
+  const clampedDiscount = Math.min(subTotal, Math.max(0, Number(discount) || 0));
+  const netPayable = Math.max(0, Math.round(subTotal - clampedDiscount));
+
+  // Sync paid & balance when subtotal or discount changes
+  const handleDiscountChange = (rawVal: number) => {
+    const validDisc = isNaN(rawVal) ? 0 : Math.min(subTotal, Math.max(0, Math.round(rawVal * 100) / 100));
+    setDiscount(validDisc);
+    const nextNet = Math.max(0, Math.round(subTotal - validDisc));
+    if (paymentStatus === "PAID") {
+      setPaidAmount(nextNet);
+      setBalanceDue(0);
+      if (paymentMode === "MIXED") {
+        setMixedPayments(prev => ({
+          ...prev,
+          cash: Math.max(0, nextNet - (prev.upi + prev.card)),
+        }));
+      }
+    } else {
+      setBalanceDue(Math.round(Math.max(0, nextNet - paidAmount) * 100) / 100);
+    }
+  };
 
   // Prevent mouse wheel from changing input values while scrolling
   const preventWheelScroll = (e: React.WheelEvent<HTMLInputElement>) => {
@@ -581,6 +620,12 @@ export default function FullInvoiceEditModal({
       return;
     }
 
+    const discErr = validateDiscountMeta(clampedDiscount, discountName);
+    if (discErr) {
+      toast.error(discErr);
+      return;
+    }
+
     // Validation for mixed payments
     if (paymentMode === "MIXED") {
       const splitSum = mixedPayments.cash + mixedPayments.upi + mixedPayments.card;
@@ -609,6 +654,9 @@ export default function FullInvoiceEditModal({
         paymentDetails: paymentMode === "MIXED" ? mixedPayments : undefined,
         items,
         subTotal,
+        discountTotal: clampedDiscount,
+        discountName: clampedDiscount > 0 ? discountName.trim() : undefined,
+        discountReason: clampedDiscount > 0 ? (discountReason.trim() || undefined) : undefined,
         netPayable,
         date: isoDate,
         createdAt: isoDate,
@@ -633,6 +681,10 @@ export default function FullInvoiceEditModal({
             invoiceDate: isoDate,
             paymentSummary: {
               ...(bill.paymentSummary || {}),
+              subtotal: subTotal,
+              discount: clampedDiscount,
+              discountName: clampedDiscount > 0 ? discountName.trim() : undefined,
+              discountReason: clampedDiscount > 0 ? (discountReason.trim() || undefined) : undefined,
               grandTotal: netPayable,
               paidAmount: Number(paidAmount) || 0,
               balanceDue: Number(balanceDue) || 0,
@@ -848,6 +900,37 @@ export default function FullInvoiceEditModal({
                   onKeyDown={preventNegativeInput}
                   onChange={(e) => handlePaidAmountChange(Math.max(0, Number(e.target.value)))}
                   className="w-full bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-xs font-bold text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+
+            {/* Discount Amount, Name & Reason */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 pt-2 border-t border-blue-100/60 dark:border-blue-900/40 items-end">
+              <div className="md:col-span-3">
+                <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">
+                  Discount (₹)
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  max={subTotal}
+                  value={discount || ""}
+                  onWheel={preventWheelScroll}
+                  onKeyDown={preventNegativeInput}
+                  onChange={(e) => handleDiscountChange(Math.max(0, Number(e.target.value)))}
+                  placeholder="0"
+                  className="w-full bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl px-3 py-2 text-xs font-bold text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div className="md:col-span-9">
+                <DiscountMetaFields
+                  discountAmount={clampedDiscount}
+                  discountName={discountName}
+                  onDiscountNameChange={setDiscountName}
+                  discountReason={discountReason}
+                  onDiscountReasonChange={setDiscountReason}
+                  alwaysVisible={true}
                 />
               </div>
             </div>
@@ -1314,9 +1397,16 @@ export default function FullInvoiceEditModal({
                 <span className="text-[11px] font-bold text-blue-900/80 dark:text-blue-300 uppercase tracking-widest block">
                   Net Calculated Total
                 </span>
-                <span className="text-2xl font-black tracking-tight text-blue-700 dark:text-blue-400">
-                  ₹{netPayable.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                </span>
+                <div className="flex flex-wrap items-baseline gap-2.5">
+                  <span className="text-2xl font-black tracking-tight text-blue-700 dark:text-blue-400">
+                    ₹{netPayable.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </span>
+                  {clampedDiscount > 0 && (
+                    <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-lg">
+                      Subtotal ₹{subTotal.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} − Discount ₹{clampedDiscount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-3 text-xs">
                 <div className="bg-white dark:bg-gray-700 border border-emerald-200 dark:border-emerald-800 px-3.5 py-1.5 rounded-xl shadow-xs flex items-center gap-1.5">

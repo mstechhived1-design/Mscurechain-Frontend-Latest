@@ -2,6 +2,7 @@ import { format } from "date-fns";
 import { formatDoctorName, formatPatientNameWithPrefix } from '@/lib/utils/name-utils';
 import { computeAgeFromDob, printHtmlContent } from '@/lib/print-utils';
 import { formatReportDateTime } from '@/lib/utils/date-utils';
+import { formatDiscountMetaHtml } from '@/lib/utils/discount-utils';
 
 function numberToWords(num: number): string {
     const a = [
@@ -661,12 +662,18 @@ export const generateIPDLedgerHTML = (summary: any, hospitalDetails?: any, optio
                         <span class="totals-label">Grand Total:</span>
                         <span class="totals-value">${Number(totalCharges).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                     </div>
-                    ${discount > 0 ? `
+                    ${discount > 0 ? (() => {
+                        const dMetaHtml = formatDiscountMetaHtml(
+                            financials.discountName || financials.discountDetails?.name || summary?.discountDetails?.name,
+                            financials.discountReason || financials.discountDetails?.reason || summary?.discountDetails?.reason
+                        );
+                        return `
                     <div class="totals-row">
-                        <span class="totals-label">Discount:</span>
+                        <span class="totals-label">Discount:${dMetaHtml ? `<br/><span style="font-size: 9px; font-weight: 700; color: #1e293b;">${dMetaHtml}</span>` : ''}</span>
                         <span class="totals-value">-${Number(discount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
                     </div>
-                    ` : ''}
+                    `;
+                    })() : ''}
                     <div class="totals-row">
                         <span class="totals-label">Net Amount:</span>
                         <span class="totals-value">${Number(netBill).toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>

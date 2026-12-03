@@ -25,6 +25,8 @@ export interface BillPayload {
     items: BillItem[];
     totalAmount: number;
     discount: number;
+    discountName?: string;
+    discountReason?: string;
     finalAmount: number;
     paidAmount: number;
     balance: number;

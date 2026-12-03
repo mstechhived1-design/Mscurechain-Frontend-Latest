@@ -64,7 +64,7 @@ export const LabSampleService = {
         });
     },
 
-    finalizeOrder: async (id: string, payload: { totalAmount: number; items?: any[]; patientDetails?: any }): Promise<{ message: string; order: any; transaction: any }> => {
+    finalizeOrder: async (id: string, payload: { totalAmount: number; discount?: number; discountAmount?: number; discountName?: string; discountReason?: string; items?: any[]; patientDetails?: any }): Promise<{ message: string; order: any; transaction: any }> => {
         return apiClient<{ message: string; order: any; transaction: any }>(`/lab/orders/${id}/finalize`, {
             method: 'PUT',
             body: JSON.stringify(payload)

@@ -25,6 +25,8 @@ export interface PaymentSummary {
   taxableAmount: number;
   taxGST: number;
   discount: number;
+  discountName?: string;
+  discountReason?: string;
   grandTotal: number;
   paidAmount: number;
   balanceDue: number;
@@ -46,6 +48,8 @@ export interface PharmacyBillPayload {
   patientType?: string;
   isIPD?: boolean;
   doctorName?: string;
+  discountName?: string;
+  discountReason?: string;
   items: BillItem[];
   paymentSummary: PaymentSummary;
   orderId?: string;

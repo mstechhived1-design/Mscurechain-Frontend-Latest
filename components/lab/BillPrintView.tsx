@@ -4,6 +4,7 @@ import Image from 'next/image';
 import { LabSettingsService, LabSettings } from '@/lib/integrations/services/labSettings.service';
 import { formatPatientNameWithPrefix } from '@/lib/utils/name-utils';
 import { parseSafeDate, computeAgeFromDob } from '@/lib/print-utils';
+import { formatDiscountMetaText } from '@/lib/utils/discount-utils';
 import { usePrintStore } from '@/stores/printStore';
 
 import HeaderPrint from './HeaderPrint';
@@ -22,7 +23,7 @@ interface BillPrintViewProps {
 // OR used in a modal that is then printed.
 
 const BillPrintView: React.FC<BillPrintViewProps> = ({ billData, invoiceId, receiptNo, date, patientType }) => {
-    const { showHonorificInReceipts } = usePrintStore();
+    const { showHonorificInReceipts, showDiscountMeta } = usePrintStore();
     const safeDate = parseSafeDate(date || (billData as any)?.createdAt || (billData as any)?.billDate) || new Date();
     const currentDate = safeDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
     const effectiveType = patientType || billData.patientType || 'opd';
@@ -275,12 +276,25 @@ const BillPrintView: React.FC<BillPrintViewProps> = ({ billData, invoiceId, rece
                                             <span className="font-bold text-black">Total Amount:</span>
                                             <span className="font-bold">₹{billData.totalAmount.toFixed(2)}</span>
                                         </div>
-                                        {billData.discount > 0 && (
-                                            <div className="flex justify-between p-2" style={{ borderBottom: '1px solid #000000' }}>
-                                                <span className="font-bold text-black">Discount:</span>
-                                                <span>- ₹{billData.discount.toFixed(2)}</span>
-                                            </div>
-                                        )}
+                                        {billData.discount > 0 && (() => {
+                                            const dMeta = showDiscountMeta
+                                                ? formatDiscountMetaText(
+                                                    (billData as any).discountName || (billData as any).payment?.discountName,
+                                                    (billData as any).discountReason || (billData as any).payment?.discountReason
+                                                  )
+                                                : '';
+                                            return (
+                                                <div className="p-2" style={{ borderBottom: '1px solid #000000' }}>
+                                                    <div className="flex justify-between">
+                                                        <span className="font-bold text-black">Discount:</span>
+                                                        <span>- ₹{billData.discount.toFixed(2)}</span>
+                                                    </div>
+                                                    {dMeta && (
+                                                        <div className="text-[10px] text-black font-bold mt-0.5 whitespace-pre-line">{dMeta}</div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })()}
                                         <div className="flex justify-between p-2" style={{ borderBottom: '1px solid #000000' }}>
                                             <span className="font-bold text-black">Final Amount:</span>
                                             <span className="font-bold">₹{billData.finalAmount.toFixed(2)}</span>

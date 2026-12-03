@@ -36,6 +36,9 @@ import PrintReceiptPreviewModal from '@/components/common/PrintReceiptPreviewMod
 import { formatPatientNameWithPrefix } from '@/lib/utils/name-utils';
 import { hospitalAdminService } from '@/lib/integrations/services/hospitalAdmin.service';
 import { computeAgeFromDob } from '@/lib/print-utils';
+import { useAuthStore } from '@/stores/authStore';
+import { DiscountMetaFields, useDiscountMeta } from '@/components/shared/DiscountMetaFields';
+import { validateDiscountMeta, formatDiscountMetaText } from '@/lib/utils/discount-utils';
 
 interface IPDBillingModalProps {
     isOpen: boolean;
@@ -80,7 +83,15 @@ export const IPDBillingModal: React.FC<IPDBillingModalProps> = ({ isOpen, onClos
 
     const [chargeData, setChargeData] = useState({ category: 'Nursing', description: '', amount: 0, quantity: 1 });
     const [advanceData, setAdvanceData] = useState({ amount: 0, mode: 'Cash', transactionType: 'Advance', reference: '' });
-    const [discountData, setDiscountData] = useState({ amount: 0, reason: '' });
+    const [discountData, setDiscountData] = useState({ amount: 0 });
+    const { user } = useAuthStore();
+    const {
+        discountName,
+        setDiscountName,
+        discountReason,
+        setDiscountReason,
+        resetDiscountMeta,
+    } = useDiscountMeta(user?.name);
     const [editingChargeId, setEditingChargeId] = useState<string | null>(null);
     const [editChargeData, setEditChargeData] = useState({ category: 'Nursing', description: '', amount: 0, quantity: 1 });
     const [editingBedChargeId, setEditingBedChargeId] = useState<string | null>(null);
@@ -510,12 +521,29 @@ export const IPDBillingModal: React.FC<IPDBillingModalProps> = ({ isOpen, onClos
 
     const handleApplyDiscount = async (e: React.FormEvent) => {
         e.preventDefault();
+        if ((Number(discountData.amount) || 0) <= 0) {
+            toast.error("Please enter a valid discount amount");
+            return;
+        }
+        const discountErr = validateDiscountMeta(discountData.amount, discountName);
+        if (discountErr) {
+            toast.error(discountErr);
+            return;
+        }
         try {
             setSubmitting(true);
-            await ipdService.applyDiscount({ admissionId, ...discountData });
+            await ipdService.applyDiscount({
+                admissionId,
+                amount: discountData.amount,
+                discountName: discountName.trim(),
+                name: discountName.trim(),
+                discountReason: discountReason.trim(),
+                reason: discountReason.trim(),
+            });
             toast.success("Discount applied");
             setShowDiscountForm(false);
-            setDiscountData({ amount: 0, reason: '' });
+            setDiscountData({ amount: 0 });
+            resetDiscountMeta();
             fetchSummary();
         } catch (error: any) {
             toast.error(error.message || "Failed to apply discount");
@@ -746,7 +774,7 @@ export const IPDBillingModal: React.FC<IPDBillingModalProps> = ({ isOpen, onClos
                                                                         <ChevronDown size={14} className={`text-slate-400 transition-transform duration-300 ${isExpanded ? 'rotate-180' : ''}`} />
                                                                     )}
                                                                 </div>
-                                                                {sub && <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">{sub}</span>}
+                                                                {sub && <span className="text-[10px] font-bold text-slate-600 uppercase tracking-wider whitespace-pre-line block mt-0.5">{sub}</span>}
                                                             </div>
                                                         </div>
                                                         <span className={`text-sm font-black tracking-tight ${color}`}>{amount}</span>
@@ -936,6 +964,10 @@ export const IPDBillingModal: React.FC<IPDBillingModalProps> = ({ isOpen, onClos
                                                             {returnCredits === 0 && <Divider label="Deductions" />}
                                                             <Row
                                                                 label="(−) Discount / Adjustment"
+                                                                sub={formatDiscountMetaText(
+                                                                    summary?.financials?.discountName || summary?.financials?.discountDetails?.name,
+                                                                    summary?.financials?.discountReason || summary?.financials?.discountDetails?.reason
+                                                                ) || undefined}
                                                                 amount={`₹ ${discount.toLocaleString()}`}
                                                                 bg="bg-emerald-50/50"
                                                                 color="text-emerald-700"
@@ -1023,7 +1055,11 @@ export const IPDBillingModal: React.FC<IPDBillingModalProps> = ({ isOpen, onClos
                                                 {!hidePaymentActions && (
                                                     <>
                                                         <button
-                                                            onClick={() => setShowDiscountForm(true)}
+                                                            onClick={() => {
+                                                                setDiscountData({ amount: 0 });
+                                                                resetDiscountMeta();
+                                                                setShowDiscountForm(true);
+                                                            }}
                                                             className="px-4 py-3 bg-white border border-slate-200 text-slate-600 rounded-xl text-[8px] font-black uppercase tracking-widest hover:bg-slate-50 transition-all flex items-center gap-1.5 shadow-sm h-fit"
                                                         >
                                                             <Tag size={14} /> Apply Discount
@@ -1832,23 +1868,21 @@ export const IPDBillingModal: React.FC<IPDBillingModalProps> = ({ isOpen, onClos
                                     <input
                                         required
                                         type="number"
+                                        min="0"
                                         value={discountData.amount}
-                                        onChange={(e) => setDiscountData(prev => ({ ...prev, amount: Number(e.target.value) }))}
+                                        onChange={(e) => setDiscountData({ amount: Number(e.target.value) })}
                                         className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-xs font-black focus:border-emerald-500 outline-none transition-all"
                                         placeholder="0.00"
                                     />
                                 </div>
-                                <div className="space-y-2">
-                                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">Adjustment Reason</label>
-                                    <textarea
-                                        required
-                                        rows={3}
-                                        value={discountData.reason}
-                                        onChange={(e) => setDiscountData(prev => ({ ...prev, reason: e.target.value }))}
-                                        className="w-full px-6 py-4 bg-slate-50 border border-slate-100 rounded-2xl text-xs font-bold focus:border-emerald-500 outline-none transition-all resize-none"
-                                        placeholder="E.G. Hospital Policy, Special Approval, etc."
-                                    />
-                                </div>
+                                <DiscountMetaFields
+                                    discountAmount={discountData.amount}
+                                    discountName={discountName}
+                                    onDiscountNameChange={setDiscountName}
+                                    discountReason={discountReason}
+                                    onDiscountReasonChange={setDiscountReason}
+                                    alwaysVisible={true}
+                                />
                                 <button
                                     disabled={submitting}
                                     className="w-full py-4 bg-emerald-600 text-white rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-emerald-700 transition-all shadow-xl shadow-emerald-100 disabled:opacity-50"

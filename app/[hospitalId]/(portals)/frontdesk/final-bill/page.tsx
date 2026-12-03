@@ -11,6 +11,7 @@ import { useHelpdeskPatients } from "@/lib/integrations";
 import { sanitizePatientName, formatPatientDisplayName } from "@/lib/utils/name-utils";
 import { calculateAge } from "@/lib/utils/date-utils";
 import { computeAgeFromDob, printHtmlContent } from "@/lib/print-utils";
+import { formatDiscountMetaHtml } from "@/lib/utils/discount-utils";
 import { renderToStaticMarkup } from 'react-dom/server';
 import MainHeader from '@/components/printers/MainHeader';
 import toast from 'react-hot-toast';
@@ -461,7 +462,10 @@ export default function FinalBillPage() {
                         <table class="totals-table">
                             <tr class="grand-row"><td class="lbl">Total Charges :</td><td class="val">${fmt(latestReport.totals?.grandTotal || 0)}</td></tr>
                             ${latestReport.totals?.returnCredits ? `<tr><td class="lbl" style="color: #c00;">(-) Returns :</td><td class="val" style="color: #c00;">${fmt(latestReport.totals.returnCredits)}</td></tr>` : ''}
-                            ${latestReport.totals?.discount ? `<tr><td class="lbl" style="color: #0f766e;">(-) Discount :</td><td class="val" style="color: #0f766e;">${fmt(latestReport.totals.discount)}</td></tr>` : ''}
+                            ${latestReport.totals?.discount ? (() => {
+                                const dMetaHtml = formatDiscountMetaHtml(latestReport.totals?.discountName, latestReport.totals?.discountReason);
+                                return `<tr><td class="lbl" style="color: #0f766e;">(-) Discount :${dMetaHtml ? `<div style="font-size: 9px; color: #1e293b; font-weight: 700; margin-top: 2px;">${dMetaHtml}</div>` : ''}</td><td class="val" style="color: #0f766e;">${fmt(latestReport.totals.discount)}</td></tr>`;
+                            })() : ''}
                             <tr><td class="lbl">Net Bill Amt :</td><td class="val">${fmt(latestReport.totals?.netAmount || latestReport.totals?.grandTotal || 0)}</td></tr>
                             <tr><td class="lbl">Paid Amt :</td><td class="val">${fmt(latestReport.totals?.totalPaid || 0)}</td></tr>
                             <tr class="balance-row"><td class="lbl">Balance Amt :</td><td class="val">${fmt(latestReport.totals?.balance || 0)}</td></tr>

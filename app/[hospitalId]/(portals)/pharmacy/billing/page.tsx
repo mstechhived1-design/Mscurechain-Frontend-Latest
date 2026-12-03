@@ -16,6 +16,8 @@ import { pharmacyService } from '@/lib/integrations/services/pharmacy.service';
 import { usePrintStore } from '@/stores/printStore';
 import { WhatsAppSendButton, READ_MORE, WA_DIVIDER } from '@/components/WhatsApp/WhatsAppSendButton';
 import { formatPatientDisplayName, formatPatientNameWithPrefix, HONORIFIC_OPTIONS, cleanPatientName, getHospitalHonorificOptions, getHospitalHonorificItems, addHospitalCustomHonorific, cleanHonorificPrefix } from '@/lib/utils/name-utils';
+import { DiscountMetaFields, useDiscountMeta } from '@/components/shared/DiscountMetaFields';
+import { validateDiscountMeta } from '@/lib/utils/discount-utils';
 
 const BillingPage = () => {
     const router = useRouter();
@@ -23,7 +25,7 @@ const BillingPage = () => {
     const hospitalId = params?.hospitalId as string;
     const { user } = useAuthStore();
     const { getPath } = useTenantLink();
-    const { printWithHeader, setPrintWithHeader, showHonorificInReceipts, setShowHonorificInReceipts } = usePrintStore();
+    const { printWithHeader, setPrintWithHeader, showHonorificInReceipts, setShowHonorificInReceipts, showDiscountMeta, setShowDiscountMeta } = usePrintStore();
 
     // State
     const [patientCategory, setPatientCategory] = useState<'hospital' | 'walkin'>('hospital');
@@ -55,6 +57,13 @@ const BillingPage = () => {
     const [status, setStatus] = useState<'Paid' | 'Partial' | 'Due'>('Paid');
     const [discount, setDiscount] = useState(0);
     const [discountType, setDiscountType] = useState<'%' | '₹'>('%');
+    const {
+        discountName,
+        setDiscountName,
+        discountReason,
+        setDiscountReason,
+        resetDiscountMeta,
+    } = useDiscountMeta((user as any)?.name || (user as any)?.shopName);
     const [paidAmount, setPaidAmount] = useState(0);
     const [isSearching, setIsSearching] = useState(false);
 
@@ -222,6 +231,9 @@ const BillingPage = () => {
                         setStatus(draft.status || 'Paid');
                         setDiscount(draft.discount || 0);
                         setDiscountType(draft.discountType || '%');
+                        if (draft.discountName !== undefined || draft.discountReason !== undefined) {
+                            resetDiscountMeta(draft.discountName, draft.discountReason);
+                        }
                         setPrescribedMedicines(draft.prescribedMedicines || []);
                     }
                 } catch (err) {
@@ -236,7 +248,7 @@ const BillingPage = () => {
         };
 
         loadDraft();
-    }, [orderId]);
+    }, [orderId, resetDiscountMeta]);
 
     // 2. Save draft on changes - ONLY after initialization
     useEffect(() => {
@@ -256,11 +268,13 @@ const BillingPage = () => {
             status,
             discount,
             discountType,
+            discountName,
+            discountReason,
             prescribedMedicines,
             orderId: orderId || undefined
         };
         localStorage.setItem('pharmacy_billing_draft', JSON.stringify(draft));
-    }, [isInitialized, patientHonorific, patientName, mobileNumber, doctorName, patientMrn, patientAddress, patientType, cart, paymentMode, mixedPayments, status, discount, discountType, prescribedMedicines, orderId]);
+    }, [isInitialized, patientHonorific, patientName, mobileNumber, doctorName, patientMrn, patientAddress, patientType, cart, paymentMode, mixedPayments, status, discount, discountType, discountName, discountReason, prescribedMedicines, orderId]);
 
     const clearDraft = () => {
         setIsInitialized(false);
@@ -293,6 +307,7 @@ const BillingPage = () => {
         setStatus('Paid');
         setDiscount(0);
         setDiscountType('%');
+        resetDiscountMeta();
         setPaidAmount(0);
         clearDraft();
     };
@@ -513,6 +528,11 @@ const BillingPage = () => {
             toast.error('Please enter patient details');
             return;
         }
+        const discountErr = validateDiscountMeta(totalDiscount, discountName);
+        if (discountErr) {
+            toast.error(discountErr);
+            return;
+        }
 
         if (paymentMode === 'Mixed') {
             const totalMixed = Number(mixedPayments.cash) + Number(mixedPayments.card) + Number(mixedPayments.upi);
@@ -547,6 +567,8 @@ const BillingPage = () => {
                     taxableAmount: Number(taxableAmount) || 0,
                     taxGST: Number(taxGST) || 0,
                     discount: Number(totalDiscount) || 0,
+                    discountName: totalDiscount > 0 ? discountName.trim() : undefined,
+                    discountReason: totalDiscount > 0 ? (discountReason.trim() || undefined) : undefined,
                     grandTotal: Number(Math.round(grandTotal)) || 0,
                     paidAmount: Number(paidAmount) || 0,
                     balanceDue: status === 'Paid' ? 0 : Math.round(grandTotal) - paidAmount,
@@ -646,6 +668,8 @@ Thank you for choosing ${hospName}. Stay Healthy.`;
                 taxableAmount: Number(taxableAmount) || 0,
                 taxGST: Number(taxGST) || 0,
                 discount: Number(totalDiscount) || 0,
+                discountName: totalDiscount > 0 ? discountName.trim() : undefined,
+                discountReason: totalDiscount > 0 ? (discountReason.trim() || undefined) : undefined,
                 grandTotal: Number(Math.round(grandTotal)) || 0,
                 paidAmount: Number(paidAmount) || 0,
                 balanceDue: status === 'Paid' ? 0 : Math.round(grandTotal) - paidAmount,
@@ -657,11 +681,13 @@ Thank you for choosing ${hospName}. Stay Healthy.`;
             updatedAt: new Date().toISOString() as any,
             pharmacyId: (user as any)?._id || 'PHARMACY'
         };
-    }, [tempBill, cart, patientHonorific, patientName, mobileNumber, patientMrn, patientType, patientAddress, doctorName, subtotalMRP, taxableAmount, taxGST, totalDiscount, grandTotal, paidAmount, status, paymentMode, mixedPayments, user]);
+    }, [tempBill, cart, patientHonorific, patientName, mobileNumber, patientMrn, patientType, patientAddress, doctorName, subtotalMRP, taxableAmount, taxGST, totalDiscount, discountName, discountReason, grandTotal, paidAmount, status, paymentMode, mixedPayments, user]);
 
     const handlePreview = () => {
         if (cart.length === 0) return toast.error('Cart is empty');
         if (!patientName || !mobileNumber) return toast.error('Please enter patient details');
+        const discountErr = validateDiscountMeta(totalDiscount, discountName);
+        if (discountErr) return toast.error(discountErr);
 
         // Generate a realistic-looking preview invoice number (not saved to DB)
         const now = new Date();
@@ -684,6 +710,8 @@ Thank you for choosing ${hospName}. Stay Healthy.`;
                 taxableAmount: Number(taxableAmount) || 0,
                 taxGST: Number(taxGST) || 0,
                 discount: Number(totalDiscount) || 0,
+                discountName: totalDiscount > 0 ? discountName.trim() : undefined,
+                discountReason: totalDiscount > 0 ? (discountReason.trim() || undefined) : undefined,
                 grandTotal: Number(Math.round(grandTotal)) || 0,
                 paidAmount: Number(paidAmount) || 0,
                 balanceDue: status === 'Paid' ? 0 : Math.round(grandTotal) - paidAmount,
@@ -1300,6 +1328,15 @@ Thank you for choosing ${hospName}. Stay Healthy.`;
                             </div>
                         </div>
 
+                        <DiscountMetaFields
+                            discountAmount={totalDiscount}
+                            discountName={discountName}
+                            onDiscountNameChange={setDiscountName}
+                            discountReason={discountReason}
+                            onDiscountReasonChange={setDiscountReason}
+                            alwaysVisible={true}
+                        />
+
                         <div className="space-y-2">
                             <label className="text-xs font-bold text-gray-500 uppercase tracking-wider px-1">Paid Amount</label>
                             <div className="relative">
@@ -1375,9 +1412,9 @@ Thank you for choosing ${hospName}. Stay Healthy.`;
             {isPreviewOpen && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
                     <div className="bg-white rounded-2xl md:rounded-3xl shadow-2xl w-full max-w-[900px] max-h-[90vh] overflow-auto relative">
-                        <div className="sticky top-0 bg-white border-b z-10 p-4 flex justify-between items-center text-black">
+                        <div className="sticky top-0 bg-white border-b z-10 p-4 flex flex-wrap justify-between items-center gap-3 text-black">
                             <h3 className="font-bold uppercase tracking-wider text-sm">Invoice Preview</h3>
-                            <div className="flex items-center gap-3">
+                            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                                 <WhatsAppSendButton
                                     hospitalId={hospitalId}
                                     department="pharma"
@@ -1405,6 +1442,27 @@ Thank you for choosing ${hospName}. Stay Healthy.`;
                                     />
                                     <span>Show Title</span>
                                 </label>
+                                {(discount > 0 || Boolean(discountName.trim() || discountReason.trim())) && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowDiscountMeta(!showDiscountMeta)}
+                                        title={showDiscountMeta ? 'Hide Discount Name & Reason in invoice' : 'Show Discount Name & Reason in invoice'}
+                                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[10px] font-bold uppercase tracking-wider transition-all select-none ${
+                                            showDiscountMeta
+                                                ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                                                : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
+                                        }`}
+                                    >
+                                        <span className={`w-5 h-3 rounded-full relative inline-flex items-center transition-colors ${
+                                            showDiscountMeta ? 'bg-amber-500' : 'bg-slate-300'
+                                        }`}>
+                                            <span className={`absolute w-2 h-2 bg-white rounded-full shadow transition-transform ${
+                                                showDiscountMeta ? 'translate-x-2.5' : 'translate-x-0.5'
+                                            }`} />
+                                        </span>
+                                        <span>Discount Info</span>
+                                    </button>
+                                )}
                                 <button onClick={closePreview} className="px-4 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs font-bold uppercase text-black">Close</button>
                                 <button onClick={handleSaveAndPrint} disabled={isGenerating} className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg text-xs font-bold uppercase flex items-center gap-2 disabled:opacity-50">
                                     {isGenerating ? (
